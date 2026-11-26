@@ -170,15 +170,18 @@ doc_events = {
 # ---------------
 scheduler_events = {
     "cron": {
-        "15 8 * * 0-2,4-6": [
-            "biometric_integration.biometric_integration.doctype.biometric_device.biometric_device.sync_all_active_devices"
+        # Every day. "0-2,4-6" skipped Wednesday (cron: 0 = Sunday, 3 = Wednesday).
+        "15 8 * * *": [
+            "biometric_integration.biometric_integration.doctype.biometric_device.biometric_device.sync_recent_for_all_devices"
         ]
     },
     "hourly": [
-        "biometric_integration.biometric_integration.doctype.biometric_visitor_pass.biometric_visitor_pass.expire_old_visitor_passes"
+        "biometric_integration.biometric_integration.doctype.biometric_visitor_pass.biometric_visitor_pass.expire_old_visitor_passes",
+        "biometric_integration.biometric_integration.events.retry_pending_events"
     ],
     "daily": [
-        "biometric_integration.biometric_integration.employee_sync.revoke_departed_employees"
+        "biometric_integration.biometric_integration.employee_sync.revoke_departed_employees",
+        "biometric_integration.biometric_integration.events.purge_old_events"
     ]
 }
 # 	"all": [

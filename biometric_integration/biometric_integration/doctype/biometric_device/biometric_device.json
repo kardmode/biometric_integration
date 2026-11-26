@@ -48,6 +48,8 @@
   "webhook_section",
   "webhook_secret_key",
   "webhook_endpoint_url",
+  "door_sensor_url",
+  "card_verify_url",
   "column_break_webhook",
   "device_info_section",
   "status",
@@ -342,6 +344,20 @@
    "fieldname": "webhook_endpoint_url",
    "fieldtype": "Data",
    "label": "Push Receiver URL",
+   "read_only": 1
+  },
+  {
+   "description": "For Shelly / ESP32 door sensors. Add state=open or state=closed. The token is the device secret: keep it private.",
+   "fieldname": "door_sensor_url",
+   "fieldtype": "Data",
+   "label": "Door Sensor Webhook URL",
+   "read_only": 1
+  },
+  {
+   "description": "For ESP32 / Wiegand card controllers. Add card_id=<number>.",
+   "fieldname": "card_verify_url",
+   "fieldtype": "Data",
+   "label": "Card Verify URL",
    "read_only": 1
   },
   {

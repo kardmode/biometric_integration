@@ -3,30 +3,23 @@
 
 import json
 import frappe
-from datetime import datetime
 from frappe import _
-from frappe.utils import now_datetime
-from biometric_integration.biometric_integration.checkin_utils import create_employee_checkin, find_employee
-
-
-def _find_val(obj, keys):
-    """Recursively search for any of the given keys in a nested dict or list."""
-    if not obj:
-        return None
-    if isinstance(obj, dict):
-        for k in keys:
-            if k in obj and obj[k] is not None and str(obj[k]).strip() != "":
-                return obj[k]
-        for v in obj.values():
-            val = _find_val(v, keys)
-            if val:
-                return val
-    elif isinstance(obj, list):
-        for item in obj:
-            val = _find_val(item, keys)
-            if val:
-                return val
-    return None
+from frappe.utils import add_days, now_datetime, today
+from biometric_integration.biometric_integration.access_log import log_door_event
+from biometric_integration.biometric_integration.checkin_utils import AMBIGUOUS, resolve_employee
+from biometric_integration.biometric_integration.event_codes import (  # noqa: F401  (classify_alarm_event re-exported)
+    EMPLOYEE_KEYS,
+    TIME_KEYS,
+    classify_alarm_event,
+    find_val as _find_val,
+)
+from biometric_integration.biometric_integration.events import (
+    enqueue_event,
+    get_device_by_token,
+    get_request_token,
+    process_event,
+    store_event,
+)
 
 
 def _parse_xml_hikvision_event(xml_text):
@@ -163,74 +156,16 @@ def _extract_device_info_from_xml(xml_text):
         return {}
 
 
-def classify_alarm_event(ev):
-    """
-    Checks if an event payload represents a physical or biometric security alarm:
-    - Duress Alarm (subEventType 67 or 'duress')
-    - Blacklist Scan Attempt (subEventType 68 or 'blacklist')
-    - Tamper Alarm (subEventType 72 or 'tamper')
-    - Door Forced Open (subEventType 39 or 'forced')
-    - Door Held Open Alert (subEventType 73 or 'open timeout' / 'held open')
-    Returns a tuple (status, method, alarm_details) or None if normal event.
-    """
-    if not isinstance(ev, dict):
-        return None
-
-    sub_ev = ev.get("AccessControllerEvent") or ev.get("AcsEvent") or ev
-    if not isinstance(sub_ev, dict):
-        sub_ev = ev
-
-    sub_type = None
-    for k in ("subEventType", "subType", "minor"):
-        val = sub_ev.get(k) or ev.get(k)
-        if val is not None:
-            try:
-                sub_type = int(val)
-                break
-            except Exception:
-                pass
-
-    desc = str(
-        sub_ev.get("eventDescription")
-        or sub_ev.get("eventType")
-        or ev.get("eventDescription")
-        or ev.get("eventType")
-        or ""
-    ).lower()
-
-    # 1. Duress Alarm (Duress PIN or Duress Card)
-    if sub_type == 67 or "duress" in desc:
-        return ("Duress Alarm", "Duress PIN", "Duress alarm triggered at terminal")
-
-    # 2. Blacklist Scan Attempt
-    if sub_type == 68 or "blacklist" in desc or "black list" in desc:
-        return ("Blacklist Attempt", "Blacklist Scan", "Blacklisted individual scan attempt detected")
-
-    # 3. Tamper Alarm (Case opened, device dismantled)
-    if sub_type == 72 or "tamper" in desc:
-        return ("Tamper Alarm", "Tamper Sensor", "Physical tamper sensor triggered on device casing")
-
-    # 4. Door Forced Open
-    if sub_type == 39 or "forced" in desc or "force" in desc:
-        return ("Door Forced Open", "Door Position Sensor", "Door forced open without authorized unlock")
-
-    # 5. Door Held Open Alert / Timeout
-    if sub_type == 73 or "held open" in desc or "timeout" in desc or "timed out" in desc:
-        return ("Door Held Open Alert", "Door Position Sensor", "Door held open beyond permitted time limit")
-
-    return None
-
-
 def notify_security_alarm(device_name, status, details, timestamp, employee_name=None):
     """
-    Sends real-time UI notification and creates system Notification Log alerts for managers.
+    Sends a real-time UI notification and Notification Log alerts to managers.
+    The permanent record of the alarm is the Door Access Log row written by the caller.
     """
     subject = f"[SECURITY ALARM] {status} at {device_name}"
     full_details = details
     if employee_name:
         full_details += f" (Subject: {employee_name})"
 
-    # 1. Real-time WebSocket event
     try:
         frappe.publish_realtime(
             "biometric_security_alarm",
@@ -243,18 +178,8 @@ def notify_security_alarm(device_name, status, details, timestamp, employee_name
             }
         )
     except Exception:
-        pass
+        frappe.log_error(title="Security alarm realtime publish failed", message=frappe.get_traceback())
 
-    # 2. Immutable security log in Error Log
-    try:
-        frappe.log_error(
-            title=subject,
-            message=f"Timestamp: {timestamp}\nDevice: {device_name}\nStatus: {status}\nDetails: {full_details}"
-        )
-    except Exception:
-        pass
-
-    # 3. Notification Log entry for System Managers and HR Managers
     try:
         if frappe.db.table_exists("Notification Log"):
             recipients = frappe.get_all(
@@ -262,6 +187,7 @@ def notify_security_alarm(device_name, status, details, timestamp, employee_name
                 filters={"role": ["in", ["System Manager", "HR Manager"]], "parenttype": "User"},
                 pluck="parent"
             )
+            failed = []
             for user in set(recipients) - {"Administrator", "Guest"}:
                 try:
                     notif = frappe.new_doc("Notification Log")
@@ -276,9 +202,29 @@ def notify_security_alarm(device_name, status, details, timestamp, employee_name
                     )
                     notif.insert(ignore_permissions=True)
                 except Exception:
-                    pass
+                    failed.append(user)
+            if failed:
+                frappe.log_error(
+                    title="Security alarm notification failed",
+                    message=f"Could not notify: {', '.join(failed)}\n{subject}"
+                )
     except Exception:
-        pass
+        frappe.log_error(title="Security alarm notification failed", message=frappe.get_traceback())
+
+
+def _enqueue_catch_up(device_name):
+    """A device that was Offline just pushed an event: pull the events it buffered meanwhile."""
+    try:
+        frappe.enqueue(
+            "biometric_integration.biometric_integration.doctype.biometric_device.biometric_device.sync_device_attendance",
+            queue="long",
+            timeout=900,
+            device_name=device_name,
+            from_date=add_days(today(), -1),
+            enqueue_after_commit=True,
+        )
+    except Exception:
+        frappe.log_error(title="Biometric catch-up sync could not be queued", message=frappe.get_traceback())
 
 
 @frappe.whitelist(allow_guest=True)
@@ -289,16 +235,7 @@ def hikvision_event_receiver():
     """
     try:
         # Validate secret token and resolve Biometric Device
-        token = frappe.request.args.get("token") or frappe.request.headers.get("X-Webhook-Token")
-        matched_device = None
-
-        if token and frappe.db.table_exists("Biometric Device"):
-            matched_device = frappe.db.get_value(
-                "Biometric Device",
-                {"webhook_secret_key": token, "enabled": 1},
-                ["name", "device_name", "device_direction", "punch_cooldown_minutes", "mac_address", "ip", "device_id", "device_serial_number", "model", "enable_attendance", "enable_access_control"],
-                as_dict=True
-            )
+        matched_device = get_device_by_token(get_request_token())
 
         if not matched_device:
             frappe.local.response["http_status_code"] = 401
@@ -401,6 +338,7 @@ def hikvision_event_receiver():
         if not detected_ip and hasattr(frappe.request, "remote_addr"):
             detected_ip = frappe.request.remote_addr
 
+        was_offline = matched_device.get("status") == "Offline"
         if matched_device and matched_device.get("name"):
             dev_updates = {}
             if detected_ip and str(detected_ip).strip() and str(detected_ip).strip() != (matched_device.get("ip") or ""):
@@ -429,7 +367,10 @@ def hikvision_event_receiver():
             try:
                 frappe.db.set_value("Biometric Device", matched_device["name"], dev_updates, update_modified=False)
             except Exception:
-                pass
+                frappe.log_error(title="Biometric device status update failed", message=frappe.get_traceback())
+
+            if was_offline:
+                _enqueue_catch_up(matched_device["name"])
 
         # Silently acknowledge idle device heartbeats and system sensor events without creating error logs
         if isinstance(events_data, dict):
@@ -480,156 +421,44 @@ def hikvision_event_receiver():
         elif isinstance(events_data, list):
             event_list.extend(events_data)
 
-        matched_dev_name = matched_device.get("device_name") or matched_device.get("name") if matched_device else None
-        dev_direction = matched_device.get("device_direction") if matched_device and matched_device.get("device_direction") in ("IN", "OUT") else None
-        cooldown = matched_device.get("punch_cooldown_minutes") or 5 if matched_device else 5
-
-        processed = 0
+        accepted = 0
+        duplicates = 0
         for ev in event_list:
             if not isinstance(ev, dict):
                 continue
 
-            # Check if this event is a security alarm (Duress, Tamper, Door Forced, Blacklist, Held Open)
             alarm_info = classify_alarm_event(ev)
+            emp_no = _find_val(ev, EMPLOYEE_KEYS)
+            event_timestamp = _find_val(ev, TIME_KEYS)
 
-            # Recursive search for employee ID across all possible Hikvision key names
-            emp_no = _find_val(ev, ("employeeNoString", "employeeNo", "cardNo", "employee_no"))
-            # Recursive search for event timestamp
-            event_timestamp = _find_val(ev, ("time", "dateTime", "eventTime", "recvTime"))
-            dev_name = matched_dev_name or frappe.request.args.get("device") or _find_val(ev, ("deviceName", "devName", "devSerial", "macAddress")) or "Hikvision Terminal"
+            if not alarm_info and not (emp_no and event_timestamp):
+                # Not an attendance/access event. Keep a trace of access events (major 5)
+                # that arrive without employee details; ignore other system noise.
+                ace = ev.get("AccessControllerEvent") if isinstance(ev.get("AccessControllerEvent"), dict) else ev
+                if ace.get("majorEventType") == 5:
+                    store_event(matched_device, ev, status="Skipped",
+                                result="Access event without employee ID or timestamp")
+                continue
 
-            # Parse datetime
-            event_datetime = None
-            if event_timestamp:
-                for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S%z"):
-                    try:
-                        event_datetime = datetime.strptime(str(event_timestamp)[:19], fmt)
-                        break
-                    except Exception:
-                        pass
-            if not event_datetime:
-                event_datetime = now_datetime()
+            # Store once (a re-sent event is ignored), then process.
+            log_name = store_event(matched_device, ev)
+            if not log_name:
+                duplicates += 1
+                continue
+            accepted += 1
 
-            # 1. Handle Security Alarm
             if alarm_info:
-                alarm_status, alarm_method, alarm_desc = alarm_info
-                emp_id = None
-                emp_name = None
-                if emp_no:
-                    emp = frappe.db.get_value("Employee", {"attendance_device_id": emp_no}, ["name", "employee_name"], as_dict=True)
-                    if not emp:
-                        emp = frappe.db.get_value("Employee", {"name": emp_no}, ["name", "employee_name"], as_dict=True)
-                    if emp:
-                        emp_id = emp.name
-                        emp_name = emp.employee_name
-
-                if frappe.db.table_exists("Door Access Log"):
-                    try:
-                        access_log = frappe.new_doc("Door Access Log")
-                        access_log.update({
-                            "device": matched_dev_name or dev_name,
-                            "timestamp": event_datetime,
-                            "status": alarm_status,
-                            "access_method": alarm_method,
-                            "employee": emp_id,
-                            "employee_name": emp_name,
-                            "card_id": str(emp_no) if emp_no else None,
-                            "details": f"{alarm_desc} on {matched_dev_name or dev_name}"
-                        })
-                        access_log.insert(ignore_permissions=True)
-                        processed += 1
-                    except Exception as e:
-                        frappe.log_error(f"Failed to create Door Access Log for alarm: {e}", "Biometric Integration")
-
-                notify_security_alarm(
-                    device_name=matched_dev_name or dev_name,
-                    status=alarm_status,
-                    details=alarm_desc,
-                    timestamp=event_datetime,
-                    employee_name=emp_name
-                )
-                continue
-
-            # Non-alarm events require emp_no and event_timestamp
-            if not emp_no or not event_timestamp:
-                continue
-
-            enable_att = bool(matched_device.get("enable_attendance", 1)) if matched_device and "enable_attendance" in matched_device else True
-            enable_acc = bool(matched_device.get("enable_access_control", 0)) if matched_device else False
-
-            # Check if this regular access event was Denied or Granted
-            sub_type = None
-            ace_ev = ev.get("AccessControllerEvent") if isinstance(ev.get("AccessControllerEvent"), dict) else ev
-            if ace_ev.get("subEventType") is not None:
-                try:
-                    sub_type = int(ace_ev.get("subEventType"))
-                except Exception:
-                    pass
-
-            is_denied = (sub_type in (2, 5, 75)) or ("fail" in str(ev.get("eventDescription") or "").lower()) or ("denied" in str(ev.get("eventDescription") or "").lower())
-            access_status = "Denied" if is_denied else "Granted"
-
-            # Determine access method
-            access_method = "Face Recognition"
-            if sub_type in (4, 5, 38) or ev.get("cardNo"):
-                access_method = "Keyfob / Card"
-            elif sub_type in (15,):
-                access_method = "Keypad PIN"
-
-            # Attendance Checkin (only for Granted access)
-            if enable_att and not is_denied:
-                checkin_id = create_employee_checkin(
-                    emp_no,
-                    event_datetime,
-                    log_type=dev_direction,
-                    device_id=dev_name,
-                    cooldown_minutes=cooldown
-                )
-                if checkin_id:
-                    processed += 1
-
-            # Door Access Security Log
-            if enable_acc and frappe.db.table_exists("Door Access Log"):
-                try:
-                    emp = frappe.db.get_value("Employee", {"attendance_device_id": emp_no}, ["name", "employee_name"], as_dict=True)
-                    if not emp:
-                        emp = frappe.db.get_value("Employee", {"name": emp_no}, ["name", "employee_name"], as_dict=True)
-                    emp_id = emp.name if emp else None
-                    emp_name = emp.employee_name if emp else None
-
-                    access_log = frappe.new_doc("Door Access Log")
-                    access_log.update({
-                        "device": matched_dev_name or dev_name,
-                        "timestamp": event_datetime,
-                        "status": access_status,
-                        "access_method": access_method,
-                        "employee": emp_id,
-                        "employee_name": emp_name,
-                        "card_id": str(emp_no),
-                        "details": f"Authenticated at {dev_name} ({access_status})"
-                    })
-                    access_log.insert(ignore_permissions=True)
-                    if not enable_att or is_denied:
-                        processed += 1
-                except Exception:
-                    pass
-
-        frappe.db.commit()
-
-        if processed == 0 and isinstance(events_data, dict):
-            ace = events_data.get("AccessControllerEvent", {}) if isinstance(events_data.get("AccessControllerEvent"), dict) else events_data
-            if ace.get("majorEventType") == 5:
-                frappe.log_error(
-                    title="Hikvision Access Event Skipped",
-                    message=f"Access event missing employee details:\n{json.dumps(events_data, indent=2, default=str)[:2000]}"
-                )
+                process_event(log_name)  # alarms are handled immediately
+            else:
+                enqueue_event(log_name)  # attendance / access runs in a background job
 
         # Hikvision expected response
         return {
             "statusCode": 1,
             "statusString": "OK",
             "subStatusCode": "ok",
-            "processed": processed
+            "processed": accepted,
+            "duplicates": duplicates
         }
 
     except Exception as e:
@@ -683,48 +512,64 @@ def trigger_access_shutter(door_name):
     return unlock_access_door(door_name)
 
 
+def _authenticate_peripheral(requested=None):
+    """
+    Authenticate a Shelly / ESP32 / card-controller call with the device's webhook token
+    (X-Webhook-Token header or ?token=). If a door/device name is also sent it must belong
+    to the same device. Returns ``(device, None)`` or ``(None, error_response)``.
+    """
+    device = get_device_by_token(
+        get_request_token(),
+        fields=["name", "device_name", "enable_access_control", "relay_pulse_seconds"],
+    )
+    if not device:
+        frappe.local.response["http_status_code"] = 401
+        return None, {"status": "error", "message": "Invalid or missing device token."}
+    if requested and requested not in (device.get("name"), device.get("device_name")):
+        frappe.local.response["http_status_code"] = 403
+        return None, {"status": "error", "message": "Token does not belong to this device."}
+    return device, None
+
+
+def _request_value(*names):
+    """First non-empty value among query args / JSON body keys."""
+    body = frappe.request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        body = {}
+    for name in names:
+        val = frappe.request.args.get(name)
+        if val in (None, ""):
+            val = body.get(name)
+        if val not in (None, ""):
+            return val
+    return None
+
+
 @frappe.whitelist(allow_guest=True)
 def door_sensor_webhook(door=None, device=None, state=None, event=None, channel=None):
     """
     Receives live door position sensor events from a Shelly (Plus / Pro / Gen 1)
     or ESP32 whenever a door or shutter physically opens or closes.
+    Requires the device token (X-Webhook-Token header or ?token=).
     """
-    target = device or door or frappe.request.args.get("device") or frappe.request.args.get("door")
-    if not target and hasattr(frappe.request, "json") and frappe.request.json:
-        target = frappe.request.json.get("device") or frappe.request.json.get("door")
+    requested = device or door or _request_value("device", "door")
+    dev, error = _authenticate_peripheral(requested)
+    if error:
+        return error
 
-    device_name = target
-    if not frappe.db.exists("Biometric Device", device_name):
-        dev = frappe.db.get_value("Biometric Device", {"device_name": target}, "name")
-        if dev:
-            device_name = dev
-        else:
-            frappe.local.response["http_status_code"] = 404
-            return {"status": "error", "message": f"Device / Door {target} not found"}
-
-    raw_state = state or frappe.request.args.get("state") or frappe.request.args.get("status")
-    if not raw_state and hasattr(frappe.request, "json") and frappe.request.json:
-        raw_state = frappe.request.json.get("state") or frappe.request.json.get("status")
-
+    raw_state = state or _request_value("state", "status")
     is_open = str(raw_state).lower() in ["open", "1", "true", "opened", "on"]
 
-    if frappe.db.table_exists("Door Access Log"):
-        try:
-            log = frappe.new_doc("Door Access Log")
-            log.update({
-                "device": device_name,
-                "timestamp": now_datetime(),
-                "status": "Door Opened" if is_open else "Door Closed",
-                "access_method": "Door Position Sensor",
-                "details": f"Sensor state changed to {'Open' if is_open else 'Closed'}"
-            })
-            log.insert(ignore_permissions=True)
-        except Exception:
-            pass
+    log_door_event(
+        device=dev.name,
+        status="Door Opened" if is_open else "Door Closed",
+        access_method="Door Position Sensor",
+        details=f"Sensor state changed to {'Open' if is_open else 'Closed'}",
+    )
 
     return {
         "status": "success",
-        "device": device_name,
+        "device": dev.name,
         "current_state": "Open" if is_open else "Closed"
     }
 
@@ -744,63 +589,52 @@ def esp32_door_webhook(door=None, device=None, state=None, event=None, channel=N
 @frappe.whitelist(allow_guest=True)
 def verify_card_access(door=None, device=None, card_id=None):
     """
-    Called by an ESP32 or smart Wiegand controller when an employee taps
-    an RFID keyfob or sticker at the reader. Returns authorization decision.
+    Called by an ESP32 or smart Wiegand controller when an employee taps an RFID keyfob or
+    sticker at the reader. Returns the authorization decision.
+    Requires the device token (X-Webhook-Token header or ?token=).
     """
-    target = device or door or frappe.request.args.get("device") or frappe.request.args.get("door")
-    tag_id = card_id or frappe.request.args.get("card_id")
+    requested = device or door or _request_value("device", "door")
+    dev, error = _authenticate_peripheral(requested)
+    if error:
+        return {"authorized": False, "message": error["message"]}
 
+    tag_id = card_id or _request_value("card_id")
     if not tag_id:
-        if hasattr(frappe.request, "json") and frappe.request.json:
-            target = target or frappe.request.json.get("device") or frappe.request.json.get("door")
-            tag_id = frappe.request.json.get("card_id")
-
-    if not target or not tag_id:
         frappe.local.response["http_status_code"] = 400
-        return {"authorized": False, "message": "Missing device/door or card_id"}
+        return {"authorized": False, "message": "Missing card_id"}
 
-    device_name = target
-    if not frappe.db.exists("Biometric Device", device_name):
-        dev = frappe.db.get_value("Biometric Device", {"device_name": target}, "name")
-        if dev:
-            device_name = dev
-        else:
-            return {"authorized": False, "message": f"Device {target} not found"}
+    device_doc = frappe.get_doc("Biometric Device", dev.name)
+    if not device_doc.enable_access_control:
+        return {"authorized": False, "message": "Door access control is not enabled on this device"}
 
-    device = frappe.get_doc("Biometric Device", device_name)
-    if not device.enabled:
-        return {"authorized": False, "message": "Device disabled"}
-
-    emp = find_employee(tag_id)
+    # Card numbers only ever match attendance_device_id; never guess from the Employee ID.
+    emp_row, reason = resolve_employee(tag_id, strict=True, active_only=False)
 
     is_authorized = False
     deny_reason = "Unregistered Card"
-    if emp:
+    emp = None
+    if emp_row:
+        emp = frappe.get_doc("Employee", emp_row.name)
         if emp.status != "Active":
             deny_reason = "Inactive Employee"
-        elif not device.is_user_authorized(employee_doc=emp):
+        elif not device_doc.is_employee_physically_authorized(employee_doc=emp):
             deny_reason = f"Unauthorized: Employee {emp.employee_name} has no permission for this door"
         else:
             is_authorized = True
+    elif reason == AMBIGUOUS:
+        deny_reason = "Card matches more than one employee"
 
-    pulse = float(getattr(device, "relay_pulse_seconds", 3) or 3.0)
+    pulse = float(getattr(device_doc, "relay_pulse_seconds", 3) or 3.0)
 
-    if frappe.db.table_exists("Door Access Log"):
-        try:
-            log = frappe.get_doc({
-                "doctype": "Door Access Log",
-                "device": device_name,
-                "timestamp": now_datetime(),
-                "employee": emp.name if emp else None,
-                "employee_name": emp.employee_name if emp else "Unknown Cardholder",
-                "card_id": str(tag_id),
-                "access_method": "RFID Phone Sticker",
-                "status": "Granted" if is_authorized else "Denied",
-                "details": f"Relay pulse: {pulse}s" if is_authorized else deny_reason
-            })
-            log.insert(ignore_permissions=True)
-        except Exception:
-            pass
+    log_door_event(
+        device=device_doc.name,
+        status="Granted" if is_authorized else "Denied",
+        access_method="RFID Phone Sticker",
+        details=f"Relay pulse: {pulse}s" if is_authorized else deny_reason,
+        employee=emp.name if emp else None,
+        employee_name=emp.employee_name if emp else "Unknown Cardholder",
+        card_id=tag_id,
+    )
 
     return {
         "authorized": is_authorized,
@@ -812,33 +646,62 @@ def verify_card_access(door=None, device=None, card_id=None):
 @frappe.whitelist()
 def get_accessible_doors():
     """
-    Returns only the devices/doors that the currently logged-in user / employee
-    is authorized to see and unlock on their mobile dashboard.
+    Returns only the devices/doors that the currently logged-in user is authorized to see
+    and unlock on their mobile dashboard. Uses a fixed number of queries however many
+    doors exist (it used to load every Biometric Device document in full).
     """
     if frappe.session.user == "Guest":
         return []
 
-    user = frappe.session.user
-    device_names = frappe.get_all(
-        "Biometric Device",
-        filters={"enabled": 1, "enable_access_control": 1},
-        pluck="name",
-        order_by="device_name asc"
+    from biometric_integration.biometric_integration.doctype.biometric_device.biometric_device import (
+        check_remote_authorization,
     )
 
+    user = frappe.session.user
+    devices = frappe.get_all(
+        "Biometric Device",
+        filters={"enabled": 1, "enable_access_control": 1},
+        fields=["name", "device_name", "door_type", "location", "relay_pulse_seconds"],
+        order_by="device_name asc",
+    )
+    if not devices:
+        return []
+
+    names = [d.name for d in devices]
+    user_roles = set(frappe.get_roles(user))
+
+    user_rows, role_rows = {}, {}
+    # Administrator / System Manager never need the child rows
+    if user != "Administrator" and "System Manager" not in user_roles:
+        for row in frappe.get_all(
+            "Remote Door User",
+            filters={"parent": ["in", names], "parenttype": "Biometric Device",
+                     "parentfield": "remote_allowed_users", "user": user},
+            fields=["parent", "user", "access_shift"],
+        ):
+            user_rows.setdefault(row.parent, []).append((row.user, row.access_shift))
+        if user_roles:
+            for row in frappe.get_all(
+                "Access Door Role",
+                filters={"parent": ["in", names], "parenttype": "Biometric Device",
+                         "parentfield": "remote_allowed_roles", "role": ["in", list(user_roles)]},
+                fields=["parent", "role", "access_shift"],
+            ):
+                role_rows.setdefault(row.parent, []).append((row.role, row.access_shift))
+
     authorized_doors = []
-    for d_name in device_names:
-        device = frappe.get_doc("Biometric Device", d_name)
-        if device.is_user_authorized(user=user):
+    for d in devices:
+        allowed = check_remote_authorization(
+            user, user_roles, user_rows.get(d.name, []), role_rows.get(d.name, [])
+        )
+        if allowed:
             authorized_doors.append({
-                "name": device.name,
-                "door_name": device.device_name,
-                "door_type": getattr(device, "door_type", "Maglock Door") or "Maglock Door",
-                "location": device.location or "Factory",
+                "name": d.name,
+                "door_name": d.device_name,
+                "door_type": d.door_type or "Maglock Door",
+                "location": d.location or "Factory",
                 "current_state": "Closed",
-                "relay_pulse_seconds": getattr(device, "relay_pulse_seconds", 3) or 3
+                "relay_pulse_seconds": d.relay_pulse_seconds or 3
             })
 
     return authorized_doors
-
-

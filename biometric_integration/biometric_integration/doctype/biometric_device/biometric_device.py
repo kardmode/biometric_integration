@@ -9,15 +9,70 @@ try:
     import pytz
 except ImportError:
     pytz = None
-from frappe.utils import get_system_timezone, now_datetime
+from frappe.utils import add_days, get_system_timezone, now_datetime, today
 from frappe.model.document import Document
 import xml.etree.ElementTree as ET
+from biometric_integration.biometric_integration.access_log import log_door_event
 from biometric_integration.biometric_integration.checkin_utils import create_employee_checkin
 from biometric_integration.biometric_integration.hikvision_isapi import (
     validate_door_schedule,
     sync_door_open_schedule,
     set_door_hardware_mode
 )
+
+
+def check_remote_authorization(user, user_roles, user_rows, role_rows, dt_obj=None, return_reason=False):
+    """
+    Decide whether a Frappe User may remotely unlock a door, from plain data so it can be used
+    for one device (BiometricDevice.is_remote_user_authorized) or for many in bulk.
+
+    user_rows: [(user, access_shift)] rows from the door's Remote Door User table.
+    role_rows: [(role, access_shift)] rows from the door's Access Door Role table.
+    Administrator and System Manager always pass (24/7 emergency access). A matching user
+    row that is outside its shift denies, without falling back to roles.
+    """
+    def result(ok, reason=None):
+        return (ok, reason) if return_reason else ok
+
+    if user == "Administrator" or "System Manager" in user_roles:
+        return result(True)
+
+    def check_shift(shift_name):
+        if not shift_name:
+            return True, None  # No shift set = 24/7 access
+        try:
+            shift_doc = frappe.get_cached_doc("Biometric Access Shift", shift_name)
+            return shift_doc.is_active_now(dt_obj=dt_obj)
+        except Exception:
+            return True, None
+
+    matched_user_shifts = []
+    for row_user, shift_name in user_rows:
+        if row_user == user:
+            active, msg = check_shift(shift_name)
+            if active:
+                return result(True)
+            matched_user_shifts.append(msg)
+
+    if matched_user_shifts:
+        return result(
+            False,
+            f"User '{user}' is not permitted to remotely unlock outside their assigned shift ({matched_user_shifts[0]})",
+        )
+
+    matched_role_shifts = []
+    for role_name, shift_name in role_rows:
+        if role_name and role_name in user_roles:
+            active, msg = check_shift(shift_name)
+            if active:
+                return result(True)
+            matched_role_shifts.append((role_name, msg))
+
+    if matched_role_shifts:
+        reasons = "; ".join([f"{r}: {m}" for r, m in matched_role_shifts])
+        return result(False, f"Remote unlock outside allowed hours ({reasons})")
+
+    return result(False, "User is not authorized for remote unlock on this door.")
 
 
 class BiometricDevice(Document):
@@ -93,19 +148,12 @@ class BiometricDevice(Document):
             frappe.throw(res.get("message"))
 
         # Log action to Door Access Log
-        if frappe.db.table_exists("Door Access Log"):
-            try:
-                log = frappe.new_doc("Door Access Log")
-                log.update({
-                    "device": self.name,
-                    "timestamp": now_datetime(),
-                    "status": "Granted",
-                    "access_method": f"Door Mode: {command}",
-                    "details": f"Door mode '{command}' set by {invoker}"
-                })
-                log.insert(ignore_permissions=True)
-            except Exception:
-                pass
+        log_door_event(
+            device=self.name,
+            status="Granted",
+            access_method=f"Door Mode: {command}",
+            details=f"Door mode '{command}' set by {invoker}",
+        )
 
         return res
 
@@ -120,6 +168,14 @@ class BiometricDevice(Document):
         # Generate copy-paste push endpoint URL
         site_url = get_url()
         self.webhook_endpoint_url = f"{site_url}/api/method/biometric_integration.api.push?token={self.webhook_secret_key}"
+        self.door_sensor_url = (
+            f"{site_url}/api/method/biometric_integration.api.door_sensor_webhook"
+            f"?token={self.webhook_secret_key}&state="
+        )
+        self.card_verify_url = (
+            f"{site_url}/api/method/biometric_integration.api.verify_card_access"
+            f"?token={self.webhook_secret_key}&card_id="
+        )
 
         # Ensure default cooldown
         if not self.punch_cooldown_minutes or self.punch_cooldown_minutes < 0:
@@ -162,61 +218,18 @@ class BiometricDevice(Document):
         Administrator and System Manager are exempt (24/7 access).
         """
         user = user or frappe.session.user
-
-        # 1. Administrator and System Manager always have 24/7 emergency access
-        if user == "Administrator":
-            return (True, None) if return_reason else True
         user_roles = set(frappe.get_roles(user))
-        if "System Manager" in user_roles:
-            return (True, None) if return_reason else True
-
-        # Helper to check shift time
-        def check_shift(shift_name):
-            if not shift_name:
-                return True, None  # No shift set = 24/7 access
-            try:
-                shift_doc = frappe.get_cached_doc("Biometric Access Shift", shift_name)
-                is_active, msg = shift_doc.is_active_now(dt_obj=dt_obj)
-                return is_active, msg
-            except Exception:
-                return True, None
-
-        # 2. Check specifically allowed Frappe Users
-        matched_user_shifts = []
-        user_matched = False
-        for u in self.get("remote_allowed_users") or []:
-            if getattr(u, "user", None) == user:
-                user_matched = True
-                shift_name = getattr(u, "access_shift", None)
-                active, msg = check_shift(shift_name)
-                if active:
-                    return (True, None) if return_reason else True
-                matched_user_shifts.append(msg)
-
-        if user_matched and matched_user_shifts:
-            reason = f"User '{user}' is not permitted to remotely unlock outside their assigned shift ({matched_user_shifts[0]})"
-            return (False, reason) if return_reason else False
-
-        # 3. Check allowed Frappe Roles
-        matched_role_shifts = []
-        role_matched = False
-        for r in self.get("remote_allowed_roles") or []:
-            role_name = getattr(r, "role", None)
-            if role_name and role_name in user_roles:
-                role_matched = True
-                shift_name = getattr(r, "access_shift", None)
-                active, msg = check_shift(shift_name)
-                if active:
-                    return (True, None) if return_reason else True
-                matched_role_shifts.append((role_name, msg))
-
-        if role_matched and matched_role_shifts:
-            reasons = "; ".join([f"{r}: {m}" for r, m in matched_role_shifts])
-            reason = f"Remote unlock outside allowed hours ({reasons})"
-            return (False, reason) if return_reason else False
-
-        reason = "User is not authorized for remote unlock on this door."
-        return (False, reason) if return_reason else False
+        user_rows = [
+            (getattr(u, "user", None), getattr(u, "access_shift", None))
+            for u in self.get("remote_allowed_users") or []
+        ]
+        role_rows = [
+            (getattr(r, "role", None), getattr(r, "access_shift", None))
+            for r in self.get("remote_allowed_roles") or []
+        ]
+        return check_remote_authorization(
+            user, user_roles, user_rows, role_rows, dt_obj=dt_obj, return_reason=return_reason
+        )
 
     def get_employee_plan_template_no(self, employee_doc):
         """
@@ -405,19 +418,13 @@ class BiometricDevice(Document):
         self.db_set("last_unlock_user", invoker)
 
         # Log to Door Access Log
-        if frappe.db.table_exists("Door Access Log"):
-            try:
-                log = frappe.new_doc("Door Access Log")
-                log.update({
-                    "device": self.name,
-                    "timestamp": now,
-                    "status": "Granted",
-                    "access_method": source,
-                    "details": f"Remote unlock triggered by {invoker}"
-                })
-                log.insert(ignore_permissions=True)
-            except Exception:
-                pass
+        log_door_event(
+            device=self.name,
+            status="Granted",
+            access_method=source,
+            details=f"Remote unlock triggered by {invoker}",
+            timestamp=now,
+        )
 
         return {"status": "success", "message": frappe._("Door unlock pulse triggered successfully!")}
 
@@ -583,7 +590,7 @@ def sync_device_attendance(device_name, from_date=None, from_time=None, to_date=
                     event_datetime,
                     log_type=log_direction,
                     device_id=device.name,
-                    cooldown_minutes=5
+                    cooldown_minutes=device.punch_cooldown_minutes if device.punch_cooldown_minutes is not None else 5
                 )
                 if checkin_id:
                     count += 1
@@ -609,7 +616,7 @@ def sync_device_attendance(device_name, from_date=None, from_time=None, to_date=
 @frappe.whitelist()
 def sync_all_active_devices(from_date=None, from_time=None, to_date=None, to_time=None):
     """Sync attendance from all active Biometric Devices."""
-    active_devices = frappe.get_all("Biometric Device", filters={"enabled": 1}, pluck="name")
+    active_devices = frappe.get_all("Biometric Device", filters={"enabled": 1, "enable_attendance": 1}, pluck="name")
     results = []
 
     for dev_name in active_devices:
@@ -620,3 +627,11 @@ def sync_all_active_devices(from_date=None, from_time=None, to_date=None, to_tim
             results.append(f"[{dev_name}] Failed: {str(e)}")
 
     return "\n".join(results) if results else "No active devices found."
+
+
+def sync_recent_for_all_devices():
+    """
+    Scheduled pull. Covers yesterday and today, so punches the live push missed (network or
+    server outage, terminal buffering) are filled in; existing punches are debounced.
+    """
+    return sync_all_active_devices(from_date=add_days(today(), -1))
