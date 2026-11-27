@@ -176,6 +176,12 @@ class CustomAttendance(Attendance):
 					self.custom_working_time = 0
 					if self.status != "On Leave":
 						self.status = "Absent"
+						# Same flag as the automatic punch import: an absence is checked by HR (unpaid leave
+						# entered, or Verified) before the payroll can go through. The attendance upload can
+						# turn this off ("Absent without review") when the days are already known.
+						if getattr(self, "custom_review_status", None) != "Verified" and not frappe.flags.absent_without_review:
+							self.custom_review_status = "Must Check"
+							self.custom_review_reason = "No checkins recorded"
 				else:
 					frappe.throw(_("Work Hours equal 0. Please check the time for employee {0}, date {1}, arrival time {2}, departure time {3}").format(self.employee, self.attendance_date, arrival_str, departure_str))
 
@@ -247,6 +253,21 @@ class CustomAttendance(Attendance):
 					frappe.msgprint(
 						_("Employee {0} is on Leave on {1}").format(self.employee, format_date(self.attendance_date))
 					)
+
+		# A leave the employee is present during (e.g. Encash Leave) is a working day: with punches it is
+		# Present, not On Leave (which would refuse the hours). Without punches it stays On Leave.
+		if (
+			leave_record
+			and self.leave_application
+			and self.status in ("On Leave", "Half Day")
+			and (cstr(getattr(self, "custom_arrival_time", "")) not in ("", "0:00:00", "00:00:00")
+				or cstr(getattr(self, "custom_departure_time", "")) not in ("", "0:00:00", "00:00:00"))
+			and frappe.db.get_value("Leave Type", self.leave_type, "is_present_during_period")
+		):
+			self.status = "Present"
+			self.leave_type = None
+			self.leave_application = None
+			return
 
 		if self.status in ("On Leave", "Half Day"):
 			if not leave_record:
