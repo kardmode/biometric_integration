@@ -178,10 +178,15 @@ class CustomAttendance(Attendance):
 						self.status = "Absent"
 						# Same flag as the automatic punch import: an absence is checked by HR (unpaid leave
 						# entered, or Verified) before the payroll can go through. The attendance upload can
-						# turn this off ("Absent without review") when the days are already known.
-						if getattr(self, "custom_review_status", None) != "Verified" and not frappe.flags.absent_without_review:
-							self.custom_review_status = "Must Check"
-							self.custom_review_reason = "No checkins recorded"
+						# turn this off ("Absent without review"): the day is saved as Verified, which stays
+						# when the record is saved or submitted again.
+						if getattr(self, "custom_review_status", None) != "Verified":
+							if frappe.flags.absent_without_review:
+								self.custom_review_status = "Verified"
+								self.custom_review_reason = "Absent, set without review"
+							else:
+								self.custom_review_status = "Must Check"
+								self.custom_review_reason = "No checkins recorded"
 				else:
 					frappe.throw(_("Work Hours equal 0. Please check the time for employee {0}, date {1}, arrival time {2}, departure time {3}").format(self.employee, self.attendance_date, arrival_str, departure_str))
 
