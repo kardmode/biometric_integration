@@ -219,7 +219,41 @@ def setup_custom_fields():
 				"description": "User credentials on physical terminal never expire (1970 - 2037). Uncheck to enforce contract / relieving expiration.",
 				"insert_after": "custom_biometric_device_admin",
 			},
-		]
+			{
+				"fieldname": "custom_mobile_punch_allowed",
+				"label": "May Punch from Phone",
+				"fieldtype": "Check",
+				"default": "1",
+				"description": "Untick to stop this employee punching from a phone (Mobile Punch).",
+				"insert_after": "custom_biometric_long_term",
+			},
+		],
+		"Employee Checkin": [
+			{
+				"fieldname": "custom_mobile_punch",
+				"label": "Mobile Punch",
+				"fieldtype": "Link",
+				"options": "Mobile Punch",
+				"read_only": 1,
+				"insert_after": "device_id",
+			},
+			{
+				"fieldname": "custom_latitude",
+				"label": "Latitude",
+				"fieldtype": "Float",
+				"precision": "9",
+				"read_only": 1,
+				"insert_after": "custom_mobile_punch",
+			},
+			{
+				"fieldname": "custom_longitude",
+				"label": "Longitude",
+				"fieldtype": "Float",
+				"precision": "9",
+				"read_only": 1,
+				"insert_after": "custom_latitude",
+			},
+		],
 	}
 	create_custom_fields(custom_fields, ignore_validate=True)
 

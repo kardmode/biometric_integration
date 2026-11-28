@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+	<meta name="theme-color" content="#ffffff">
+	<meta name="apple-mobile-web-app-capable" content="yes">
+	<meta name="apple-mobile-web-app-title" content="Punch">
+	<meta name="robots" content="noindex">
+	<title>Punch</title>
+	<link rel="manifest" href="/assets/biometric_integration/punch/manifest.webmanifest">
+	<link rel="apple-touch-icon" href="{{ brand_logo or '/assets/biometric_integration/bio-icon-1.webp' }}">
+	{{ include_style("website.bundle.css") }}
+	<link rel="stylesheet" href="/assets/biometric_integration/punch/punch.css?v={{ version }}">
+</head>
+<body data-logged-in="{{ 1 if logged_in else 0 }}" data-csrf="{{ csrf_token }}">
+	<header class="punch-bar">
+		{% if brand_logo %}<img src="{{ brand_logo }}" alt="" class="punch-logo">{% endif %}
+		<span class="punch-brand">{{ brand_name }}</span>
+	</header>
+
+	<main id="app" aria-live="polite">
+		<div class="card punch-card">
+			<div class="card-body">
+				<h1 id="title" class="punch-title">Punch</h1>
+				<p id="who" class="text-muted"></p>
+
+				<section id="view-loading"><p class="text-muted">Loading…</p></section>
+
+				<section id="view-off" hidden>
+					<p>Phone punching is not switched on. Ask HR.</p>
+				</section>
+
+				<section id="view-enrol" hidden>
+					<p id="enrol-intro">Set up this phone to punch.</p>
+					<div id="consent" class="notice"></div>
+					<div class="form-check my-3">
+						<input class="form-check-input" type="checkbox" id="consent-ok">
+						<label class="form-check-label" for="consent-ok">I have read this and agree.</label>
+					</div>
+					<div class="form-group">
+						<input id="label" type="text" class="form-control" maxlength="60" placeholder="Name this phone (for example, My iPhone)" autocomplete="off">
+					</div>
+					<button id="enrol-btn" class="btn btn-primary btn-lg btn-block big" disabled>Create passkey</button>
+				</section>
+
+				<section id="view-punch" hidden>
+					<p class="text-muted">Allow location when asked. You will confirm with your face, fingerprint or PIN.</p>
+					<button id="punch-btn" class="btn btn-primary btn-lg btn-block big" disabled>Punch</button>
+					<p id="hint" class="text-muted small mt-3"></p>
+					<p id="session-only" class="small mt-3" hidden><a href="#" id="add-phone">Add this phone to my account</a></p>
+				</section>
+
+				<section id="view-result" hidden>
+					<div id="result" class="result"></div>
+					<button id="again-btn" class="btn btn-default btn-lg btn-block big">Done</button>
+				</section>
+			</div>
+		</div>
+	</main>
+	<script src="/assets/biometric_integration/punch/punch.js?v={{ version }}"></script>
+</body>
+</html>

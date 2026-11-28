@@ -44,9 +44,11 @@ add_to_apps_screen = [
 
 # include js in doctype views
 doctype_js = {
-    "Employee": "public/js/employee_biometric.js"
+    "Employee": "public/js/employee_biometric.js",
+    "Mobile Punch": "public/js/mobile_punch.js",
+    "Attendance Site": "public/js/attendance_site.js"
 }
-# doctype_list_js = {"doctype" : "public/js/doctype_list.js"}
+doctype_list_js = {"Mobile Punch": ["public/js/mobile_punch.js", "public/js/mobile_punch_list.js"]}
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}
 # doctype_calendar_js = {"doctype" : "public/js/doctype_calendar.js"}
 
@@ -144,7 +146,10 @@ override_doctype_class = {
 doc_events = {
     "Employee": {
         "validate": "biometric_integration.biometric_integration.employee_sync.validate_employee_access_roles",
-        "on_update": "biometric_integration.biometric_integration.employee_sync.on_employee_update",
+        "on_update": [
+            "biometric_integration.biometric_integration.employee_sync.on_employee_update",
+            "biometric_integration.biometric_integration.mobile.maintenance.revoke_on_employee_update"
+        ],
         "on_trash": "biometric_integration.biometric_integration.employee_sync.on_employee_trash"
     },
     "Biometric Manual Punch": {
@@ -181,7 +186,9 @@ scheduler_events = {
     ],
     "daily": [
         "biometric_integration.biometric_integration.employee_sync.revoke_departed_employees",
-        "biometric_integration.biometric_integration.events.purge_old_events"
+        "biometric_integration.biometric_integration.events.purge_old_events",
+        "biometric_integration.biometric_integration.mobile.maintenance.revoke_inactive_passkeys",
+        "biometric_integration.biometric_integration.mobile.maintenance.purge_old_coordinates"
     ]
 }
 # 	"all": [

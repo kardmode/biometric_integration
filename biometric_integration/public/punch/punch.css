@@ -1,0 +1,17 @@
+/* Layout only: colours, fonts, buttons and form controls come from Frappe's own web stylesheet. */
+body { background: var(--bg-color, #f4f5f6); padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+.punch-bar { display: flex; align-items: center; gap: 10px; padding: 12px 16px; background: var(--card-bg, #fff); border-bottom: 1px solid var(--border-color, #ebeef0); }
+.punch-logo { height: 28px; width: auto; }
+.punch-brand { font-weight: 600; color: var(--text-color, #1f272e); }
+main { max-width: 460px; margin: 16px auto 40px; padding: 0 12px; }
+.punch-card { border-radius: var(--border-radius-lg, 12px); border: 1px solid var(--border-color, #ebeef0); box-shadow: var(--card-shadow, 0 1px 3px rgba(0, 0, 0, .06)); }
+.punch-title { font-size: 1.25rem; font-weight: 600; margin: 0 0 .25rem; }
+.notice { background: var(--control-bg, #f4f5f6); border-radius: var(--border-radius-md, 8px); padding: 12px 14px; font-size: .9rem; color: var(--text-color, #1f272e); }
+button.big { padding: 18px 12px; font-size: 1.15rem; font-weight: 600; margin-top: 12px; border-radius: var(--border-radius-md, 8px); }
+button.big:disabled { opacity: .5; }
+.result { text-align: center; padding: 18px 8px 6px; }
+.result .head { font-size: 1.25rem; font-weight: 600; margin-bottom: 4px; }
+.result.ok .head { color: var(--green-600, #278f5e); }
+.result.review .head { color: var(--orange-600, #db7706); }
+.result.bad .head { color: var(--red-600, #e03636); }
+[hidden] { display: none !important; }

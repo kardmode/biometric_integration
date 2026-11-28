@@ -1,0 +1,10 @@
+{
+	"name": "Punch",
+	"short_name": "Punch",
+	"start_url": "/punch",
+	"scope": "/",
+	"display": "standalone",
+	"background_color": "#1f2937",
+	"theme_color": "#1f2937",
+	"icons": [{"src": "/assets/biometric_integration/bio-icon-1.webp", "sizes": "512x512", "type": "image/webp"}]
+}

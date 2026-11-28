@@ -1,0 +1,84 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-11-27 09:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "enabled",
+  "origin",
+  "column_break_1",
+  "cooldown_minutes",
+  "gps_retention_days",
+  "max_speed_kmh"
+ ],
+ "fields": [
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enable Mobile Punch",
+   "default": "0",
+   "description": "Master switch for punching from phones (/punch)."
+  },
+  {
+   "fieldname": "origin",
+   "fieldtype": "Data",
+   "label": "Site Origin",
+   "description": "Passkeys are tied to this address, e.g. https://mrp.maarifagroup.com. Leave blank to use the site URL. Changing it invalidates every enrolled phone."
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "cooldown_minutes",
+   "fieldtype": "Int",
+   "label": "Duplicate Punch Window (minutes)",
+   "default": "5"
+  },
+  {
+   "fieldname": "gps_retention_days",
+   "fieldtype": "Int",
+   "label": "Keep GPS Coordinates (days)",
+   "default": "90",
+   "description": "After this, latitude, longitude and accuracy are blanked; site, distance and result are kept."
+  },
+  {
+   "fieldname": "max_speed_kmh",
+   "fieldtype": "Int",
+   "label": "Impossible Travel Speed (km/h)",
+   "default": "150"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-11-27 09:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Biometric Integration",
+ "name": "Mobile Punch Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1
+  },
+  {
+   "role": "HR Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "issingle": 1
+}

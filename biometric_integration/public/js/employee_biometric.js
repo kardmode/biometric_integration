@@ -128,3 +128,31 @@ frappe.ui.form.on('Employee', {
     }
 });
 
+
+// Phone punching (Mobile Punch): HR issues a one-time enrolment link
+frappe.ui.form.on('Employee', {
+    refresh(frm) {
+        if (frm.is_new()) return;
+        const isHR = (frappe.user_roles || []).some(r => ['HR Manager', 'System Manager'].includes(r));
+        if (!isHR || frm.doc.status !== 'Active') return;
+        frm.add_custom_button(__('Issue Phone Enrolment Link'), function() {
+            frappe.call({
+                method: 'biometric_integration.biometric_integration.mobile.api.issue_enrolment_link',
+                args: { employee: frm.doc.name },
+                freeze: true,
+                callback(r) {
+                    if (!r.message) return;
+                    frappe.msgprint({
+                        title: __('Phone Enrolment Link'),
+                        indicator: 'green',
+                        message: __('Send this link to {0}. It works once, on their phone, and expires {1}. It cannot be shown again.', [frm.doc.employee_name, frappe.datetime.str_to_user(r.message.expires_on)])
+                            + '<br><br><input class="form-control" readonly value="' + frappe.utils.escape_html(r.message.url) + '" onclick="this.select()">'
+                    });
+                }
+            });
+        }, __('Biometric Access'));
+        frm.add_custom_button(__('Phone Passkeys'), function() {
+            frappe.set_route('List', 'Employee Passkey', { employee: frm.doc.name });
+        }, __('Biometric Access'));
+    }
+});

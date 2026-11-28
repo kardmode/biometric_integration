@@ -1,0 +1,138 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-11-27 09:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "site_name",
+  "enabled",
+  "section_geo",
+  "latitude",
+  "longitude",
+  "column_break_1",
+  "radius_m",
+  "max_accuracy_m",
+  "out_of_fence_action",
+  "map_link",
+  "section_who",
+  "restrict_employees",
+  "employees"
+ ],
+ "fields": [
+  {
+   "fieldname": "site_name",
+   "fieldtype": "Data",
+   "label": "Site Name",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled",
+   "default": "1"
+  },
+  {
+   "fieldname": "section_geo",
+   "fieldtype": "Section Break",
+   "label": "Location"
+  },
+  {
+   "fieldname": "latitude",
+   "fieldtype": "Float",
+   "label": "Latitude",
+   "precision": "9",
+   "reqd": 1
+  },
+  {
+   "fieldname": "longitude",
+   "fieldtype": "Float",
+   "label": "Longitude",
+   "precision": "9",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "radius_m",
+   "fieldtype": "Int",
+   "label": "Radius (m)",
+   "default": "150",
+   "reqd": 1
+  },
+  {
+   "fieldname": "max_accuracy_m",
+   "fieldtype": "Int",
+   "label": "Worst GPS Accuracy Allowed (m)",
+   "default": "100",
+   "reqd": 1
+  },
+  {
+   "fieldname": "out_of_fence_action",
+   "fieldtype": "Select",
+   "label": "Outside the Radius",
+   "options": "Review\nReject",
+   "default": "Review"
+  },
+  {
+   "fieldname": "map_link",
+   "fieldtype": "HTML",
+   "label": "Map"
+  },
+  {
+   "fieldname": "section_who",
+   "fieldtype": "Section Break",
+   "label": "Who May Punch Here"
+  },
+  {
+   "fieldname": "restrict_employees",
+   "fieldtype": "Check",
+   "label": "Only the Listed Employees",
+   "default": "0",
+   "description": "Off: every active employee may punch at this site."
+  },
+  {
+   "fieldname": "employees",
+   "fieldtype": "Table",
+   "label": "Employees",
+   "options": "Attendance Site Employee",
+   "depends_on": "restrict_employees"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-11-27 09:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Biometric Integration",
+ "name": "Attendance Site",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1
+  },
+  {
+   "role": "HR Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "autoname": "field:site_name",
+ "title_field": "site_name",
+ "search_fields": "site_name"
+}

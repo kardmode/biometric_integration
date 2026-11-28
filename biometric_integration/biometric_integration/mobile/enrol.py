@@ -1,0 +1,158 @@
+# Copyright (c) 2026, NDV and contributors
+# For license information, please see license.txt
+
+"""Passkey enrolment: HR-issued single-use links, and self-service for employees with a User."""
+
+import base64
+import hashlib
+import secrets
+
+import frappe
+from frappe.utils import add_to_date, get_datetime, now_datetime
+
+from biometric_integration.biometric_integration.mobile import config
+
+LINK_VALID_HOURS = 24
+PURPOSE_LINK = "enrol_link"
+PURPOSE_SELF = "enrol_self"
+
+
+def hash_token(token):
+    return hashlib.sha256((token or "").encode()).hexdigest()
+
+
+def issue_link(employee, issued_by=None):
+    """Create a single-use link for an Active employee. Returns the one-time URL and expiry."""
+    status = frappe.db.get_value("Employee", employee, "status")
+    if status != "Active":
+        frappe.throw(frappe._("Only an Active employee can be enrolled."))
+    token = secrets.token_urlsafe(32)
+    doc = frappe.get_doc(
+        {
+            "doctype": "Passkey Enrolment Link",
+            "employee": employee,
+            "token_hash": hash_token(token),
+            "expires_on": add_to_date(now_datetime(), hours=LINK_VALID_HOURS),
+            "issued_by": issued_by or frappe.session.user,
+        }
+    )
+    doc.insert(ignore_permissions=True)
+    return {"url": f"{config.get_origin()}/punch?enrol={token}", "expires_on": doc.expires_on}
+
+
+def get_valid_link(token):
+    """The link row for a token, or MobilePunchError for unknown, used or expired."""
+    row = frappe.db.get_value(
+        "Passkey Enrolment Link",
+        {"token_hash": hash_token(token)},
+        ["name", "employee", "expires_on", "used_on"],
+        as_dict=True,
+    )
+    if not row or row.used_on or get_datetime(row.expires_on) < now_datetime():
+        raise config.MobilePunchError("This link is not valid or has expired. Ask HR for a new one.")
+    return row
+
+
+def _active_employee(employee):
+    row = frappe.db.get_value("Employee", employee, ["name", "employee_name", "status"], as_dict=True)
+    if not row or row.status != "Active":
+        raise config.MobilePunchError("This employee is not active.")
+    return row
+
+
+def _user_handle_for(employee):
+    """One random handle per employee, reused for every phone they enrol (not their Employee ID)."""
+    existing = frappe.db.get_value(
+        "Employee Passkey", {"employee": employee, "user_handle": ["is", "set"]}, "user_handle"
+    )
+    return existing or base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode()
+
+
+def start(employee, purpose, link_name=None):
+    """Return creation options for the employee's phone, plus the consent notice to show first."""
+    from biometric_integration.biometric_integration.mobile import engine
+
+    emp = _active_employee(employee)
+    handle = _user_handle_for(employee)
+    existing = frappe.get_all(
+        "Employee Passkey", filters={"employee": employee, "enabled": 1}, pluck="credential_id"
+    )
+    options, challenge = engine.registration_options(
+        rp_id=config.get_rp_id(),
+        rp_name=frappe.db.get_single_value("System Settings", "app_name") or "Attendance",
+        employee=emp.name,
+        employee_name=emp.employee_name,
+        user_handle=base64.urlsafe_b64decode(handle + "=" * (-len(handle) % 4)),
+        existing_credential_ids=existing,
+    )
+    config.store_challenge(
+        challenge,
+        {"purpose": purpose, "employee": employee, "link": link_name, "user_handle": handle},
+    )
+    return {
+        "options": options,
+        "employee_name": emp.employee_name,
+        "consent": {"version": config.CONSENT_VERSION, "text": config.CONSENT_TEXT},
+    }
+
+
+def finish(credential, purpose, employee=None, link_name=None, device_label=None, consent=False):
+    """Verify the creation response and store the passkey. Returns the Employee Passkey name."""
+    from biometric_integration.biometric_integration.mobile import engine
+
+    if not consent:
+        raise config.MobilePunchError("Please read and accept the notice first.")
+    try:
+        challenge = engine.challenge_from_client_data(credential)
+    except engine.EngineError:
+        raise config.MobilePunchError(config.GENERIC_FAILURE)
+    payload = config.consume_challenge(challenge)
+    if (
+        not payload
+        or payload.get("purpose") != purpose
+        or payload.get("employee") != employee
+        or payload.get("link") != link_name
+    ):
+        raise config.MobilePunchError(config.GENERIC_FAILURE)
+    _active_employee(employee)
+
+    try:
+        stored = engine.verify_registration(credential, challenge, config.get_rp_id(), config.get_origin())
+    except engine.EngineError:
+        frappe.log_error(title="Mobile punch enrolment failed", message=frappe.get_traceback())
+        raise config.MobilePunchError(config.GENERIC_FAILURE)
+
+    if frappe.db.exists("Employee Passkey", {"credential_id": stored["credential_id"]}):
+        raise config.MobilePunchError("This phone is already enrolled.")
+
+    if link_name:
+        # single use, even if two requests race
+        frappe.db.sql(
+            "UPDATE `tabPasskey Enrolment Link` SET used_on = %s WHERE name = %s AND used_on IS NULL",
+            (now_datetime(), link_name),
+        )
+        if not frappe.db.sql("SELECT used_on FROM `tabPasskey Enrolment Link` WHERE name = %s", link_name)[0][0]:
+            raise config.MobilePunchError(config.GENERIC_FAILURE)
+
+    passkey = frappe.get_doc(
+        {
+            "doctype": "Employee Passkey",
+            "employee": employee,
+            "device_label": (device_label or "Phone")[:60],
+            "enabled": 1,
+            "user_handle": payload["user_handle"],
+            "consent_version": config.CONSENT_VERSION,
+            "consent_acknowledged_on": now_datetime(),
+            **stored,
+        }
+    )
+    passkey.insert(ignore_permissions=True)
+    return passkey.name
+
+
+def employee_for_session_user(user=None):
+    """The Employee linked to the signed-in User, or None."""
+    user = user or frappe.session.user
+    if user == "Guest":
+        return None
+    return frappe.db.get_value("Employee", {"user_id": user, "status": "Active"}, "name")

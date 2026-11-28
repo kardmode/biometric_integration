@@ -1,0 +1,185 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-11-27 09:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "employee",
+  "employee_name",
+  "device_label",
+  "enabled",
+  "column_break_1",
+  "last_used",
+  "consent_version",
+  "consent_acknowledged_on",
+  "section_key",
+  "credential_id",
+  "public_key",
+  "user_handle",
+  "sign_count",
+  "column_break_2",
+  "aaguid",
+  "transports",
+  "backup_eligible",
+  "backup_state",
+  "flagged"
+ ],
+ "fields": [
+  {
+   "fieldname": "employee",
+   "fieldtype": "Link",
+   "label": "Employee",
+   "options": "Employee",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "employee_name",
+   "fieldtype": "Data",
+   "label": "Employee Name",
+   "fetch_from": "employee.employee_name",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "device_label",
+   "fieldtype": "Data",
+   "label": "Phone",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled",
+   "default": "1",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "last_used",
+   "fieldtype": "Datetime",
+   "label": "Last Used",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "consent_version",
+   "fieldtype": "Data",
+   "label": "Consent Version",
+   "read_only": 1
+  },
+  {
+   "fieldname": "consent_acknowledged_on",
+   "fieldtype": "Datetime",
+   "label": "Consent Acknowledged On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_key",
+   "fieldtype": "Section Break",
+   "label": "Credential (not biometric data)"
+  },
+  {
+   "fieldname": "credential_id",
+   "fieldtype": "Data",
+   "label": "Credential Id",
+   "read_only": 1,
+   "reqd": 1,
+   "unique": 1,
+   "length": 512
+  },
+  {
+   "fieldname": "public_key",
+   "fieldtype": "Long Text",
+   "label": "Public Key",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "user_handle",
+   "fieldtype": "Data",
+   "label": "User Handle",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sign_count",
+   "fieldtype": "Int",
+   "label": "Sign Count",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "aaguid",
+   "fieldtype": "Data",
+   "label": "AAGUID",
+   "read_only": 1
+  },
+  {
+   "fieldname": "transports",
+   "fieldtype": "Data",
+   "label": "Transports",
+   "read_only": 1
+  },
+  {
+   "fieldname": "backup_eligible",
+   "fieldtype": "Check",
+   "label": "Backup Eligible",
+   "read_only": 1
+  },
+  {
+   "fieldname": "backup_state",
+   "fieldtype": "Check",
+   "label": "Backup State",
+   "read_only": 1
+  },
+  {
+   "fieldname": "flagged",
+   "fieldtype": "Check",
+   "label": "Flagged (sign count regressed)",
+   "read_only": 1,
+   "description": "Set when the phone's counter went backwards, which can mean a cloned credential."
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-11-27 09:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Biometric Integration",
+ "name": "Employee Passkey",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1
+  },
+  {
+   "role": "HR Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "autoname": "hash",
+ "title_field": "device_label",
+ "search_fields": "employee,device_label"
+}

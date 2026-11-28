@@ -7,7 +7,10 @@ description = "Seamlessly sync biometric attendance data with your system for ac
 requires-python = ">=3.10"
 readme = "README.md"
 dynamic = ["version"]
-dependencies = []
+dependencies = [
+    # 2.8.0 would upgrade cryptography/pyOpenSSL past what Frappe v14 pins
+    "webauthn==2.7.0",
+]
 
 [build-system]
 requires = ["flit_core >=3.4,<4"]
