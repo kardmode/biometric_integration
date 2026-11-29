@@ -114,7 +114,7 @@ def unlock(credential, latitude, longitude, accuracy, client_time=None, ip=None)
         raise config.MobilePunchError(config.GENERIC_FAILURE)
 
     emp = punch._check_employee(passkey.employee)
-    if abs(geo.clock_skew_seconds(client_time, now) or 0) > geo.CLOCK_SKEW_SECONDS:
+    if abs(geo.clock_skew_seconds(punch._client_time(client_time), now) or 0) > geo.CLOCK_SKEW_SECONDS:
         raise config.MobilePunchError(_("Your phone's clock is wrong. Set it to automatic and try again."))
 
     door, distance = nearest_door(lat, lng, phone_doors())

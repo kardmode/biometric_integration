@@ -865,6 +865,75 @@ class TestLanguages(MobileCase):
         frappe.local.lang = "en"
 
 
+class TestTimezones(MobileCase):
+    """A server whose operating-system timezone differs from the site's must not make honest clocks look wrong."""
+
+    def setUp(self):
+        super().setUp()
+        import time
+
+        old_tz = os.environ.get("TZ")
+        old_site_tz = frappe.db.get_single_value("System Settings", "time_zone")
+        os.environ["TZ"] = "UTC"
+        time.tzset()
+        frappe.db.set_single_value("System Settings", "time_zone", "Asia/Dubai")  # +04:00, no daylight saving
+        frappe.cache().delete_value("time_zone")
+
+        def restore():
+            if old_tz is None:
+                os.environ.pop("TZ", None)
+            else:
+                os.environ["TZ"] = old_tz
+            time.tzset()
+            frappe.cache().delete_value("time_zone")
+
+        self.addCleanup(restore)
+        self.addCleanup(frappe.db.set_single_value, "System Settings", "time_zone", old_site_tz)
+
+    def phone_now(self):
+        from datetime import datetime
+
+        return datetime.utcnow().isoformat() + "Z"
+
+    def test_an_honest_phone_clock_is_not_flagged_on_a_server_in_another_timezone(self):
+        result = punch.submit(self.assertion(), LAT, LNG, 9, client_time=self.phone_now())
+        self.assertEqual(result["status"], "Accepted")
+        self.assertNotIn("clock_skew", frappe.db.get_value("Mobile Punch", result["punch"], "flags_text") or "")
+
+    def test_the_stored_client_time_is_in_site_time_and_a_wrong_clock_is_still_caught(self):
+        from datetime import datetime, timedelta
+
+        result = punch.submit(self.assertion(), LAT, LNG, 9, client_time=self.phone_now())
+        row = frappe.db.get_value("Mobile Punch", result["punch"], ["client_time", "server_time"], as_dict=True)
+        self.assertLess(abs((row.server_time - row.client_time).total_seconds()), 120)
+        late = (datetime.utcnow() - timedelta(minutes=10)).isoformat() + "Z"
+        again = punch.submit(self.assertion(), LAT, LNG + 0.00001, 9, client_time=late)
+        self.assertIn("clock_skew", frappe.db.get_value("Mobile Punch", again["punch"], "flags_text"))
+
+    def test_a_door_unlock_is_not_refused_for_an_honest_clock(self):
+        frappe.db.set_single_value(config.SETTINGS, "door_unlock_enabled", 1)
+        device = self.make_device(
+            "ZZ TZ Gate",
+            allow_phone_unlock=1,
+            phone_unlock_label="ZZ TZ Gate",
+            phone_unlock_latitude=LAT,
+            phone_unlock_longitude=LNG,
+            phone_unlock_radius_m=30,
+            phone_unlock_max_accuracy_m=30,
+        )
+        with mock.patch(
+            "biometric_integration.biometric_integration.doctype.biometric_device.biometric_device.BiometricDevice._pulse_relay",
+            autospec=True,
+        ) as pulse:
+            options = door.issue_options()
+            self.counter += 1
+            assertion = self.auth.assertion(challenge_b64=options["challenge"], rp_id=RP, origin=ORIGIN, sign_count=self.counter)
+            result = door.unlock(assertion, LAT, LNG, 8, client_time=self.phone_now())
+        self.assertTrue(result["ok"])
+        self.assertEqual(pulse.call_count, 1)
+        self.assertEqual(device.name, pulse.call_args[0][0].name)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("site")
@@ -878,7 +947,7 @@ def main():
     frappe.db.commit = _refuse_commit
     try:
         suite = unittest.TestSuite()
-        for case in (TestEnrolment, TestPunch, TestMaintenanceAndEndpoints, TestDoor, TestReportAndForms, TestAlerts, TestExtras, TestLanguages):
+        for case in (TestEnrolment, TestPunch, TestMaintenanceAndEndpoints, TestDoor, TestReportAndForms, TestAlerts, TestExtras, TestLanguages, TestTimezones):
             for t in unittest.defaultTestLoader.loadTestsFromTestCase(case):
                 if not args.pattern or args.pattern.lower() in t.id().lower():
                     suite.addTest(t)

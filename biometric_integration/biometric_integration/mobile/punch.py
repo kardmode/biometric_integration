@@ -141,7 +141,7 @@ def submit(credential, latitude, longitude, accuracy, client_time=None, ip=None,
     prev = _last_fix(employee)
     flags = geo.collect_flags(
         first_use=not passkey.last_used,
-        skew_seconds=geo.clock_skew_seconds(client_time, now),
+        skew_seconds=geo.clock_skew_seconds(_client_time(client_time), now),
         same_spot_as_last=geo.same_spot(prev and prev[:2], (lat, lng)),
         travel_speed_kmh=geo.speed_kmh(prev, (lat, lng, now)),
         max_speed_kmh=int(config.get_setting("max_speed_kmh", 150)) or 150,
@@ -325,11 +325,19 @@ def request_without_gps(credential, reason, client_time=None, ip=None, user_agen
 
 
 def _client_time(value):
+    """
+    The phone's clock as a naive datetime in the SITE's timezone, the same kind as ``now_datetime()``.
+    (The operating system's timezone is not the site's: a UTC server with a Dubai site is normal.)
+    """
     if not value:
         return None
     try:
         dt = get_datetime(value)
-        return dt.astimezone().replace(tzinfo=None) if dt.tzinfo else dt
+        if dt.tzinfo:
+            import pytz
+
+            dt = dt.astimezone(pytz.timezone(frappe.utils.get_system_timezone())).replace(tzinfo=None)
+        return dt
     except Exception:
         return None
 

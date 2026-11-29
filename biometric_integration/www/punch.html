@@ -46,6 +46,11 @@
 				</section>
 
 				<section id="view-punch" hidden>
+					<div id="loc-blocked" class="notice mb-3" hidden>
+						<div data-i18n="Location is blocked for this site. Allow it in your phone, or send a request to HR.">Location is blocked for this site. Allow it in your phone, or send a request to HR.</div>
+						<div class="small text-muted mt-2" data-i18n="iPhone (Safari): tap aA in the address bar, then Website Settings, Location, Allow. Android (Chrome): tap the icon left of the address, then Permissions, Location, Allow.">iPhone (Safari): tap aA in the address bar, then Website Settings, Location, Allow. Android (Chrome): tap the icon left of the address, then Permissions, Location, Allow.</div>
+						<button id="loc-request" class="btn btn-default btn-block mt-2" hidden data-i18n="Location not working? Send a request to HR">Location not working? Send a request to HR</button>
+					</div>
 					<p class="text-muted" data-i18n="Allow location when asked. You will confirm with your face, fingerprint or PIN.">Allow location when asked. You will confirm with your face, fingerprint or PIN.</p>
 					<button id="punch-btn" class="btn btn-primary btn-lg btn-block big" disabled data-i18n="Punch">Punch</button>
 					<button id="door-btn" class="btn btn-default btn-lg btn-block big" disabled hidden data-i18n="Open a door">Open a door</button>

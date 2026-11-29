@@ -73,6 +73,7 @@
 	}
 	const supported = () => !!(window.PublicKeyCredential && navigator.credentials && window.isSecureContext);
 	let noGpsRequests = false;
+	let locBlocked = false;
 
 	function locate() {
 		return new Promise((resolve, reject) => {
@@ -97,6 +98,20 @@
 		};
 	}
 	const requestOptions = (o) => Object.assign({}, o, { challenge: b64uToBuf(o.challenge), allowCredentials: [] });
+
+	// Ask the browser up front whether location is already blocked, so nobody unlocks their phone for nothing.
+	function watchLocationPermission() {
+		if (!navigator.permissions || !navigator.permissions.query) return;
+		navigator.permissions.query({ name: "geolocation" }).then((st) => {
+			const apply = () => {
+				locBlocked = st.state === "denied";
+				$("loc-blocked").hidden = !locBlocked;
+				$("loc-request").hidden = !(locBlocked && noGpsRequests);
+			};
+			apply();
+			st.onchange = apply;
+		}).catch(() => { /* not supported: the punch will tell us */ });
+	}
 
 	// A prefetched, single-use challenge for one kind of ceremony (punch, door, history).
 	function challengeSlot(method, onReady) {
@@ -165,6 +180,7 @@
 		const btn = $("punch-btn");
 		punchSlot = challengeSlot("punch_options", () => { btn.disabled = false; $("hint").textContent = ""; $("send-request").disabled = false; });
 		btn.addEventListener("click", () => {
+			if (locBlocked) { showResult("bad", t("No location"), locationMessage({ code: 1 }), true); return; }
 			const o = punchSlot.take();
 			if (!o) { $("hint").textContent = t("Getting ready. Tap again."); btn.disabled = true; punchSlot.fetch(); return; }
 			btn.disabled = true;
@@ -187,7 +203,9 @@
 		});
 
 		$("again-btn").addEventListener("click", () => backToPunch());
-		$("request-link").addEventListener("click", () => { $("reason").value = ""; show("request"); punchSlot.fetch(); });
+		const openRequest = () => { $("reason").value = ""; show("request"); punchSlot.fetch(); };
+		$("request-link").addEventListener("click", openRequest);
+		$("loc-request").addEventListener("click", openRequest);
 		$("request-back").addEventListener("click", () => backToPunch());
 		$("history-back").addEventListener("click", () => backToPunch());
 
@@ -229,6 +247,7 @@
 			});
 		}
 		show("punch");
+		watchLocationPermission();
 		punchSlot.fetch();
 		historySlot.fetch();
 	}
@@ -265,6 +284,7 @@
 		btn.hidden = false;
 		doorSlot = challengeSlot("door_options", () => { btn.disabled = false; });
 		btn.addEventListener("click", () => {
+			if (locBlocked) { showResult("bad", t("No location"), locationMessage({ code: 1 })); return; }
 			const o = doorSlot.take();
 			if (!o) { $("hint").textContent = t("Getting ready. Tap again."); btn.disabled = true; doorSlot.fetch(); return; }
 			btn.disabled = true;

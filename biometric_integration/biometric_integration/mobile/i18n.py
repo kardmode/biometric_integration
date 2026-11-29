@@ -53,5 +53,7 @@ CLIENT_STRINGS = [
     "Cancelled. Tap Open a door to try again.",
     "Not supported",
     "This needs a secure (https) page and a phone browser with passkeys. Update your browser and try again.",
+    "Location is blocked for this site. Allow it in your phone, or send a request to HR.",
+    "iPhone (Safari): tap aA in the address bar, then Website Settings, Location, Allow. Android (Chrome): tap the icon left of the address, then Permissions, Location, Allow.",
     "Add this phone to your account.",
 ]
