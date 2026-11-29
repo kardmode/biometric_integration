@@ -9,6 +9,8 @@ own Notification Settings. A failure here is logged and never stops a punch or a
 Messages carry the site and distance, never coordinates.
 """
 
+import datetime
+
 import frappe
 from frappe import _
 
@@ -96,8 +98,8 @@ def door_digest():
     if not config.is_enabled() or not config.get_setting("door_digest_enabled", 1):
         return None
     try:
-        start = frappe.utils.get_time(config.get_setting("door_quiet_from", "22:00:00"))
-        end = frappe.utils.get_time(config.get_setting("door_quiet_to", "05:00:00"))
+        start = datetime.time(int(config.get_setting("door_quiet_from_hour", 22)) % 24, 0)
+        end = datetime.time(int(config.get_setting("door_quiet_to_hour", 5)) % 24, 0)
         since = frappe.utils.add_to_date(frappe.utils.now_datetime(), hours=-24)
         rows = frappe.get_all(
             "Door Access Log",

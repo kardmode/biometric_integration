@@ -744,14 +744,21 @@ class TestExtras(MobileCase):
         dev = self.make_device("ZZ Digest Door")
         self.assertIsNone(alerts.door_digest())  # nothing yet
         log_door_event(device=dev.name, status="Granted", access_method="Mobile Passkey", employee=self.emp, employee_name="ZZ Person")
-        frappe.db.set_single_value(config.SETTINGS, "door_quiet_from", "00:00:00")
-        frappe.db.set_single_value(config.SETTINGS, "door_quiet_to", "23:59:59")
+        hour = now_datetime().hour
+        frappe.db.set_single_value(config.SETTINGS, "door_quiet_from_hour", (hour - 1) % 24)
+        frappe.db.set_single_value(config.SETTINGS, "door_quiet_to_hour", (hour + 1) % 24)
         subject = alerts.door_digest()
         self.assertIn("1 phone door unlock", subject)
         self.assertIn(frappe.db.get_value("Employee", self.emp, "employee_name"), subject)
         self.assertTrue(frappe.get_all("Notification Log", filters={"for_user": hr.name, "document_type": "Door Access Log"}))
         frappe.db.set_single_value(config.SETTINGS, "door_digest_enabled", 0)
         self.assertIsNone(alerts.door_digest())
+
+    def test_settings_have_no_time_fields_because_frappe_v14_ignores_their_defaults(self):
+        meta = frappe.get_meta(config.SETTINGS)
+        self.assertEqual([f.fieldname for f in meta.fields if f.fieldtype == "Time"], [])
+        for fieldname, expected in (("door_quiet_from_hour", "22"), ("door_quiet_to_hour", "5")):
+            self.assertEqual(str(meta.get_field(fieldname).default), expected)
 
     def test_quiet_hours_window_may_wrap_midnight(self):
         from datetime import datetime, time

@@ -21,6 +21,8 @@
 		args.forEach((a, i) => { out = out.split("{" + i + "}").join(a); });
 		return out;
 	};
+	// The punch page itself, keeping the chosen language (and dropping the one-time enrolment token).
+	function punchUrl() { return "/punch" + (lang === "en" ? "" : "?lang=" + lang); }
 	function switchLanguage(code) {
 		try { localStorage.setItem("punch_lang", code); } catch (e) { /* storage blocked */ }
 		const next = new URLSearchParams(location.search);
@@ -147,7 +149,7 @@
 				};
 				const payload = { id: cred.id, rawId: bufToB64u(cred.rawId), type: cred.type, response };
 				const r = await call(finishMethod, Object.assign({ credential: JSON.stringify(payload), device_label: $("label").value || t("Phone"), consent: 1 }, finishArgs.finish));
-				if (r.ok) { showResult("ok", t("Phone ready"), r.message); history.replaceState(null, "", "/punch"); }
+				if (r.ok) { showResult("ok", t("Phone ready"), r.message); history.replaceState(null, "", punchUrl()); }
 				else showResult("bad", t("Could not set up"), r.message);
 			}).catch((e) => {
 				showResult("bad", t("Cancelled"), e && e.name === "InvalidStateError" ? t("This phone is already set up.") : t("Setting up was cancelled or failed. Try again."));
@@ -310,6 +312,8 @@
 		if (enrolToken) {
 			$("enrol-intro").textContent = t("Set up this phone to punch.");
 			wireEnrol("enrol_start", "enrol_finish", { start: { token: enrolToken }, finish: { token: enrolToken } });
+			// no punch screen is wired on this page, so Done has to leave it
+			$("again-btn").addEventListener("click", () => { location.href = punchUrl(); });
 		} else {
 			wirePunch(!!st.doors);
 		}

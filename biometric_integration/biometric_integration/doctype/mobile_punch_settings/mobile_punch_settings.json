@@ -21,8 +21,8 @@
   "max_no_gps_requests_per_day",
   "door_digest_section",
   "door_digest_enabled",
-  "door_quiet_from",
-  "door_quiet_to"
+  "door_quiet_from_hour",
+  "door_quiet_to_hour"
  ],
  "fields": [
   {
@@ -125,16 +125,17 @@
    "description": "Sent each morning when a phone unlock happened during the quiet hours, or phone unlocks were refused several times."
   },
   {
-   "fieldname": "door_quiet_from",
-   "fieldtype": "Time",
-   "default": "22:00:00",
-   "label": "Quiet Hours From"
+   "fieldname": "door_quiet_from_hour",
+   "fieldtype": "Int",
+   "default": "22",
+   "label": "Quiet Hours From (hour, 0 to 23)",
+   "description": "Frappe v14 ignores defaults on Time fields, so these are whole hours."
   },
   {
-   "fieldname": "door_quiet_to",
-   "fieldtype": "Time",
-   "default": "05:00:00",
-   "label": "Quiet Hours To"
+   "fieldname": "door_quiet_to_hour",
+   "fieldtype": "Int",
+   "default": "5",
+   "label": "Quiet Hours Until (hour, 0 to 23)"
   }
  ],
  "index_web_pages_for_search": 0,
