@@ -118,11 +118,15 @@ def door_digest():
         rows = frappe.get_all(
             "Door Access Log",
             filters={"access_method": "Mobile Passkey", "timestamp": [">=", since]},
-            fields=["name", "status", "timestamp", "employee_name", "device"],
+            fields=["name", "status", "timestamp", "employee_name", "device", "details"],
             order_by="timestamp asc",
         )
         odd = [r for r in rows if r.status == "Granted" and _in_quiet_hours(frappe.utils.get_datetime(r.timestamp), start, end)]
-        denied = [r for r in rows if r.status == "Denied"]
+        from biometric_integration.biometric_integration.mobile.door import BENIGN_REASONS
+
+        denied = [
+            r for r in rows if r.status == "Denied" and not any(reason in (r.details or "") for reason in BENIGN_REASONS)
+        ]
         if not odd and len(denied) < 3:
             return None
         parts = []

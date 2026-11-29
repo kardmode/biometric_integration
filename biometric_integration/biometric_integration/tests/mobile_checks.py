@@ -533,6 +533,65 @@ class TestDoor(MobileCase):
             self.open()
         self.assertIn("Too many", str(ctx.exception))
 
+    def denied_reasons(self):
+        return [row.details for row in self.logs("Denied")]
+
+    def test_refusals_at_the_door_are_logged_without_coordinates(self):
+        with self.assertRaises(config.MobilePunchError):
+            self.open(accuracy=40)  # worse than the door's 30 m
+        rows = self.denied_reasons()
+        self.assertEqual(len(rows), 1)
+        self.assertIn("GPS too imprecise", rows[0])
+        self.assertIn("accuracy about 40 m", rows[0])
+        self.assertNotIn(str(LAT)[:6], rows[0])
+        self.assertEqual(self.pulse.call_count, 0)
+        self.assertEqual(self.logs("Denied")[0].employee, self.emp)
+
+    def test_far_away_attempts_are_not_logged(self):
+        with self.assertRaises(config.MobilePunchError):
+            self.open(lat=LAT + 0.001)  # about 110 m
+        self.assertEqual(self.logs(), [])
+
+    def test_computer_clock_and_opt_out_refusals_at_the_door_are_logged(self):
+        with self.assertRaises(config.MobilePunchError):
+            door.unlock(self.door_assertion(), LAT, LNG, 8, user_agent=TestDesktopAgents.WINDOWS)
+        with self.assertRaises(config.MobilePunchError):
+            door.unlock(self.door_assertion(), LAT, LNG, 8, client_time="2020-01-01T00:00:00Z")
+        frappe.db.set_value("Employee", self.emp, "custom_mobile_punch_allowed", 0)
+        with self.assertRaises(config.MobilePunchError):
+            self.open()
+        text = " | ".join(self.denied_reasons())
+        for reason in (door.REASON_COMPUTER, door.REASON_CLOCK, door.REASON_NOT_ALLOWED):
+            self.assertIn(reason, text)
+        self.assertEqual(len(self.logs("Denied")), 3)
+
+    def test_a_cloned_passkey_at_the_door_is_logged_and_flagged(self):
+        passkey = frappe.get_all("Employee Passkey", filters={"employee": self.emp}, pluck="name")[0]
+        frappe.db.set_value("Employee Passkey", passkey, "sign_count", 50)
+        with self.assertRaises(config.MobilePunchError):
+            self.open(sign_count=1)
+        self.assertIn(door.REASON_COUNTER, " ".join(self.denied_reasons()))
+        self.assertEqual(frappe.db.get_value("Employee Passkey", passkey, "flagged"), 1)
+        self.assertEqual(self.pulse.call_count, 0)
+
+    def test_refusals_before_we_know_the_door_are_not_logged(self):
+        with self.assertRaises(config.MobilePunchError):
+            door.unlock({}, LAT, LNG, 8)  # no usable passkey
+        with self.assertRaises(config.MobilePunchError):
+            door.unlock(self.assertion(), LAT, LNG, 8)  # a punch challenge, not a door one
+        self.assertEqual(self.logs(), [])
+
+    def test_the_daily_note_ignores_technical_refusals(self):
+        from biometric_integration.biometric_integration.access_log import log_door_event
+        from biometric_integration.biometric_integration.mobile import alerts
+
+        for _i in range(3):
+            log_door_event(device=self.dev.name, status="Denied", access_method="Mobile Passkey", employee=self.emp, details="Phone unlock refused (GPS too imprecise), about 20 m")
+        self.assertIsNone(alerts.door_digest())
+        for _i in range(3):
+            log_door_event(device=self.dev.name, status="Denied", access_method="Mobile Passkey", employee=self.emp, details="Phone unlock refused (not on this door's access list), about 20 m")
+        self.assertIn("3 phone door unlock(s) refused", alerts.door_digest())
+
     def test_endpoints_status_and_guest_access(self):
         frappe.set_user("Guest")
         try:

@@ -331,3 +331,15 @@ laptop, can fake location far more easily than a phone. So:
 - **Limit:** the browser can say it is a phone. This raises the bar; it does not close the gap. Only a
   native app (mock-location detection, Play Integrity / App Attest) does.
 - Testing from your own laptop now goes to review. Set the option to Allow for the pilot if that is a problem.
+
+## 18. Refused door attempts are logged (2026-11-29)
+
+Phone unlock now finds the nearest phone-unlock door as soon as the passkey is verified. A refusal
+that happens **inside that door's radius** is written to the Door Access Log as Denied (method
+"Mobile Passkey") with the reason, the distance and the accuracy, never the coordinates:
+GPS too imprecise, phone clock wrong, computer browser, passkey counter went backwards (also flags the
+passkey), phone access not allowed for this employee, plus the earlier not-on-the-access-list and relay
+failure. Not logged: attempts from outside the radius (no door to attach them to) and attempts that fail
+before we know who it is (bad passkey, wrong challenge, rate limit). The daily note to HR no longer
+counts the two technical reasons (GPS too imprecise, phone clock wrong) toward its "three or more
+refused" rule, so someone struggling with weak GPS does not look like a probe.

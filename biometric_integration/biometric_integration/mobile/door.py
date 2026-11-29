@@ -18,6 +18,15 @@ from biometric_integration.biometric_integration.access_log import log_door_even
 from biometric_integration.biometric_integration.mobile import config, geo, punch
 
 ACCESS_METHOD = "Mobile Passkey"
+# Why a phone unlock was refused at a door. The first two are technical and not suspicious on their own,
+# so the daily note to HR leaves them out of its count of refused attempts.
+REASON_IMPRECISE = "GPS too imprecise"
+REASON_CLOCK = "phone clock is wrong"
+REASON_COMPUTER = "computer browser"
+REASON_COUNTER = "passkey counter went backwards"
+REASON_NOT_ALLOWED = "phone access not allowed for this employee"
+BENIGN_REASONS = (REASON_IMPRECISE, REASON_CLOCK)
+
 DOOR_FIELDS = [
     "name",
     "phone_unlock_label",
@@ -110,27 +119,52 @@ def unlock(credential, latitude, longitude, accuracy, client_time=None, ip=None,
     if regressed:
         updates["flagged"] = 1
     frappe.db.set_value("Employee Passkey", passkey.name, updates, update_modified=False)
-    if regressed:
-        raise config.MobilePunchError(config.GENERIC_FAILURE)
 
-    emp = punch._check_employee(passkey.employee)
-    if geo.is_desktop_browser(user_agent, *geo.parse_device_hints(touch_points, ua_mobile)) and punch.desktop_action() != "Allow":
-        raise config.MobilePunchError(_("Please use your phone to open doors."))
-    if abs(geo.clock_skew_seconds(punch._client_time(client_time), now) or 0) > geo.CLOCK_SKEW_SECONDS:
-        raise config.MobilePunchError(_("Your phone's clock is wrong. Set it to automatic and try again."))
-
+    # The passkey is verified, so we know who. Find the door: from here on, a refusal that happens
+    # at a door (inside its radius) is written to the Door Access Log. Far-away attempts are not,
+    # because there is no door to attach them to and anyone anywhere could produce them.
     door, distance = nearest_door(lat, lng, phone_doors())
-    if not door or distance > (door.phone_unlock_radius_m or 0):
+    in_range = bool(door) and distance <= (door.phone_unlock_radius_m or 0)
+    detail = (
+        f"from phone, about {round(distance)} m from the door, GPS accuracy about {round(acc)} m" if door else ""
+    )
+    who = frappe.db.get_value("Employee", passkey.employee, "employee_name")
+
+    def refuse(reason, message):
+        if in_range:
+            log_door_event(
+                device=door.name,
+                status="Denied",
+                access_method=ACCESS_METHOD,
+                details=f"Phone unlock refused ({reason}), {detail}",
+                employee=passkey.employee,
+                employee_name=who,
+                timestamp=now,
+            )
+        raise config.MobilePunchError(message)
+
+    if regressed:
+        refuse(REASON_COUNTER, config.GENERIC_FAILURE)
+    try:
+        emp = punch._check_employee(passkey.employee)
+    except config.MobilePunchError as exc:
+        refuse(REASON_NOT_ALLOWED, str(exc))
+    if geo.is_desktop_browser(user_agent, *geo.parse_device_hints(touch_points, ua_mobile)) and punch.desktop_action() != "Allow":
+        refuse(REASON_COMPUTER, _("Please use your phone to open doors."))
+    if abs(geo.clock_skew_seconds(punch._client_time(client_time), now) or 0) > geo.CLOCK_SKEW_SECONDS:
+        refuse(REASON_CLOCK, _("Your phone's clock is wrong. Set it to automatic and try again."))
+
+    if not in_range:
         raise config.MobilePunchError(_("You are not close enough to a door that opens from a phone."))
     if acc > (door.phone_unlock_max_accuracy_m or 0):
-        raise config.MobilePunchError(
-            _("Your location is too imprecise (about {0} m). Move closer to the door and try again.").format(round(acc))
+        refuse(
+            REASON_IMPRECISE,
+            _("Your location is too imprecise (about {0} m). Move closer to the door and try again.").format(round(acc)),
         )
 
     device = frappe.get_doc("Biometric Device", door.name)
     employee = frappe.get_doc("Employee", passkey.employee)
     name = label(door)
-    detail = f"from phone, about {round(distance)} m from the door, GPS accuracy about {round(acc)} m"
 
     allowed = device.is_employee_physically_authorized(employee_doc=employee)
     reason = None if allowed else "not on this door's access list"
