@@ -24,7 +24,11 @@
   "door_quiet_from_hour",
   "door_quiet_to_hour",
   "device_section",
-  "desktop_browser_action"
+  "desktop_browser_action",
+  "enrolment_section",
+  "enrol_link_hours",
+  "notify_hr_on_enrolment",
+  "max_devices_per_employee"
  ],
  "fields": [
   {
@@ -151,6 +155,32 @@
    "options": "Send to review\nAllow\nRefuse",
    "default": "Send to review",
    "description": "A laptop or desktop can fake its location far more easily than a phone. Send to review holds the punch for HR; Refuse asks the employee to use their phone. Phone door unlock is refused unless this is Allow. The browser can be made to say it is a phone, so this raises the bar rather than closing the gap."
+  },
+  {
+   "fieldname": "enrolment_section",
+   "fieldtype": "Section Break",
+   "label": "Enrolling Phones"
+  },
+  {
+   "fieldname": "enrol_link_hours",
+   "fieldtype": "Int",
+   "default": "4",
+   "label": "Enrolment Link Valid for (hours)",
+   "description": "From 1 to 72. A link works once; a shorter life leaves less time for a forwarded link to be misused. 0 means the default (4)."
+  },
+  {
+   "fieldname": "notify_hr_on_enrolment",
+   "fieldtype": "Check",
+   "default": "1",
+   "label": "Tell HR When a Device Is Enrolled",
+   "description": "In-app notification to every enabled HR Manager with the employee and the device's name, so an unexpected enrolment is noticed."
+  },
+  {
+   "fieldname": "max_devices_per_employee",
+   "fieldtype": "Int",
+   "default": "3",
+   "label": "Most Devices per Employee",
+   "description": "Counts enabled passkeys only; HR can revoke one to make room. From 1 to 10; 0 means the default (3)."
   }
  ],
  "index_web_pages_for_search": 0,

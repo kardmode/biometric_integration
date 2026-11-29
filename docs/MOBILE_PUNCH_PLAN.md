@@ -343,3 +343,21 @@ failure. Not logged: attempts from outside the radius (no door to attach them to
 before we know who it is (bad passkey, wrong challenge, rate limit). The daily note to HR no longer
 counts the two technical reasons (GPS too imprecise, phone clock wrong) toward its "three or more
 refused" rule, so someone struggling with weak GPS does not look like a probe.
+
+## 19. Shorter enrolment links and an alert on enrolment (2026-11-29)
+
+- The enrolment link now lives for **4 hours** by default (was a fixed 24), set in Mobile Punch Settings >
+  *Enrolling Phones* > **Enrolment Link Valid for (hours)**, from 1 to 72; 0 or empty means 4. A link
+  is a bearer key: whoever opens it first attaches their device to that employee. It works once, and a
+  shorter life leaves less time for a forwarded link to be misused. A lapsed link is simply re-issued.
+- Every enrolment now sends a bell notification to every enabled HR Manager: "Device enrolled: <employee>
+  added '<device name>' using a link from HR / their own login". It never contains the link or any
+  coordinates. Switch: **Tell HR When a Device Is Enrolled** (on by default).
+- **Defaults after an upgrade:** a Single saved before a field existed shows the new field empty in the desk, and the next save would store that (a new tick-box saved unticked). After every migrate, `config.fill_missing_defaults` stores the documented default for each Mobile Punch Settings field that has no stored value, and never touches a value HR has set.
+- **Most devices per employee:** Mobile Punch Settings > **Most Devices per Employee**, default 3 (1 to 10;
+  0 means 3), counting enabled passkeys only. At the limit, enrolment says "You already have the most devices
+  set up. Ask HR."; issuing a link in the desk is refused straight away ("<employee> already has N devices
+  set up, the most allowed. Revoke one first."), and the limit is checked again when the passkey is stored,
+  so two links used at the same moment cannot both fit. HR makes room by disabling or deleting a passkey.
+- **Wording:** new text says "device", not "phone", because the same passkey flow could one day run on a
+  tablet or a computer with reliable GPS. Older text still says phone.

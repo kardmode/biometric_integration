@@ -13,7 +13,10 @@ from frappe.utils import add_to_date, get_datetime, now_datetime
 
 from biometric_integration.biometric_integration.mobile import config
 
-LINK_VALID_HOURS = 24
+DEFAULT_MAX_DEVICES = 3
+MAX_DEVICES_CAP = 10
+DEFAULT_LINK_HOURS = 4
+MAX_LINK_HOURS = 72
 PURPOSE_LINK = "enrol_link"
 PURPOSE_SELF = "enrol_self"
 
@@ -22,18 +25,49 @@ def hash_token(token):
     return hashlib.sha256((token or "").encode()).hexdigest()
 
 
+def max_devices():
+    """The most enabled passkeys one employee may have: the setting, 1 to 10; 0 or empty means 3."""
+    limit = int(config.get_setting("max_devices_per_employee", DEFAULT_MAX_DEVICES))
+    if limit <= 0:
+        return DEFAULT_MAX_DEVICES
+    return min(limit, MAX_DEVICES_CAP)
+
+
+def device_count(employee):
+    return frappe.db.count("Employee Passkey", {"employee": employee, "enabled": 1})
+
+
+def _check_room(employee):
+    if device_count(employee) >= max_devices():
+        raise config.MobilePunchError(_("You already have the most devices set up. Ask HR."))
+
+
+def link_valid_hours():
+    """How long a new enrolment link lives: the setting, 1 to 72 hours; 0 or empty means the default."""
+    hours = int(config.get_setting("enrol_link_hours", DEFAULT_LINK_HOURS))
+    if hours <= 0:
+        return DEFAULT_LINK_HOURS
+    return min(hours, MAX_LINK_HOURS)
+
+
 def issue_link(employee, issued_by=None):
     """Create a single-use link for an Active employee. Returns the one-time URL and expiry."""
     status = frappe.db.get_value("Employee", employee, "status")
     if status != "Active":
         frappe.throw(frappe._("Only an Active employee can be enrolled."))
+    if device_count(employee) >= max_devices():
+        frappe.throw(
+            frappe._("{0} already has {1} devices set up, the most allowed. Revoke one first.").format(
+                employee, device_count(employee)
+            )
+        )
     token = secrets.token_urlsafe(32)
     doc = frappe.get_doc(
         {
             "doctype": "Passkey Enrolment Link",
             "employee": employee,
             "token_hash": hash_token(token),
-            "expires_on": add_to_date(now_datetime(), hours=LINK_VALID_HOURS),
+            "expires_on": add_to_date(now_datetime(), hours=link_valid_hours()),
             "issued_by": issued_by or frappe.session.user,
         }
     )
@@ -70,10 +104,11 @@ def _user_handle_for(employee):
 
 
 def start(employee, purpose, link_name=None):
-    """Return creation options for the employee's phone, plus the consent notice to show first."""
+    """Return creation options for the employee's device, plus the consent notice to show first."""
     from biometric_integration.biometric_integration.mobile import engine
 
     emp = _active_employee(employee)
+    _check_room(employee)
     handle = _user_handle_for(employee)
     existing = frappe.get_all(
         "Employee Passkey", filters={"employee": employee, "enabled": 1}, pluck="credential_id"
@@ -125,6 +160,7 @@ def finish(credential, purpose, employee=None, link_name=None, device_label=None
 
     if frappe.db.exists("Employee Passkey", {"credential_id": stored["credential_id"]}):
         raise config.MobilePunchError(_("This phone is already enrolled."))
+    _check_room(employee)  # again here: two links used at the same moment must not both fit
 
     if link_name:
         # single use, even if two requests race
@@ -148,6 +184,9 @@ def finish(credential, purpose, employee=None, link_name=None, device_label=None
         }
     )
     passkey.insert(ignore_permissions=True)
+    from biometric_integration.biometric_integration.mobile import alerts
+
+    alerts.notify_enrolled(passkey, via="a link from HR" if link_name else "their own login")
     return passkey.name
 
 

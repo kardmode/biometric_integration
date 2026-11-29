@@ -22,7 +22,7 @@ counsel read it before it goes to staff.
 ## 2. Set up each employee (2 minutes each)
 
 1. Open the Employee, **Biometric Access > Issue Phone Enrolment Link**. Copy the link (it is shown once).
-2. Send it **only to that employee**, on their own phone. It works once and expires in 24 hours.
+2. Send it **only to that employee**, on their own phone. It works once and expires after the time set in Mobile Punch Settings (default 4 hours).
 3. They open it, read the notice, tick the box, tap **Create passkey** and confirm with their face,
    fingerprint or PIN. Suggest they add the page to their home screen.
 4. Employees who already have a login can instead open `/punch` while signed in and tap **Add this phone
@@ -33,25 +33,25 @@ counsel read it before it goes to staff.
 **English**
 > Hello. Please use this link on your own phone to set up phone punching: {link}
 > Read the short notice, tick the box, tap "Create passkey" and confirm with your face, fingerprint or PIN.
-> The link works once and expires in 24 hours. After that, open {site}/punch each time you arrive and tap Punch.
+> The link works once and expires in 4 hours. After that, open {site}/punch each time you arrive and tap Punch.
 > Allow location when asked. Do not share this link.
 
 **العربية** (مسودة)
 > مرحبًا. يرجى استخدام هذا الرابط على هاتفك الشخصي لإعداد تسجيل الحضور بالهاتف: {link}
 > اقرأ الإشعار القصير، وضع علامة في المربع، ثم اضغط «إنشاء مفتاح مرور» وأكّد ببصمة الوجه أو الإصبع أو الرمز السري.
-> الرابط يعمل مرة واحدة وتنتهي صلاحيته خلال 24 ساعة. بعد ذلك افتح {site}/punch?lang=ar عند وصولك واضغط «تسجيل الحضور».
+> الرابط يعمل مرة واحدة وتنتهي صلاحيته خلال 4 ساعات. بعد ذلك افتح {site}/punch?lang=ar عند وصولك واضغط «تسجيل الحضور».
 > اسمح بالوصول إلى الموقع عند الطلب. لا تشارك هذا الرابط.
 
 **हिन्दी** (मसौदा)
 > नमस्ते। फ़ोन से पंच सेट करने के लिए कृपया यह लिंक अपने ही फ़ोन पर खोलें: {link}
 > छोटा नोटिस पढ़ें, बॉक्स पर टिक करें, "पासकी बनाएँ" दबाएँ और चेहरे, फ़िंगरप्रिंट या पिन से पुष्टि करें।
-> लिंक केवल एक बार काम करता है और 24 घंटे में समाप्त हो जाता है। उसके बाद हर बार पहुँचने पर {site}/punch?lang=hi खोलें और "पंच करें" दबाएँ।
+> लिंक केवल एक बार काम करता है और 4 घंटे में समाप्त हो जाता है। उसके बाद हर बार पहुँचने पर {site}/punch?lang=hi खोलें और "पंच करें" दबाएँ।
 > पूछे जाने पर लोकेशन की अनुमति दें। यह लिंक किसी से साझा न करें।
 
 **اردو** (مسودہ)
 > السلام علیکم۔ فون سے پنچ سیٹ اپ کرنے کے لیے براہِ کرم یہ لنک اپنے ہی فون پر کھولیں: {link}
 > مختصر نوٹس پڑھیں، خانے میں نشان لگائیں، "پاس کی بنائیں" دبائیں اور چہرے، فنگر پرنٹ یا پن سے تصدیق کریں۔
-> لنک صرف ایک بار کام کرتا ہے اور 24 گھنٹوں میں ختم ہو جاتا ہے۔ اس کے بعد ہر بار پہنچنے پر {site}/punch?lang=ur کھولیں اور "پنچ کریں" دبائیں۔
+> لنک صرف ایک بار کام کرتا ہے اور 4 گھنٹوں میں ختم ہو جاتا ہے۔ اس کے بعد ہر بار پہنچنے پر {site}/punch?lang=ur کھولیں اور "پنچ کریں" دبائیں۔
 > پوچھنے پر لوکیشن کی اجازت دیں۔ یہ لنک کسی کو نہ دیں۔
 
 ## 3. What employees see
@@ -78,6 +78,7 @@ they did not make.
 - Punches from a laptop or desktop browser are held for review (flag `desktop_browser`); change this in Mobile Punch Settings under *When the Browser Looks Like a Computer*. Phone doors refuse computers.
 - Flags worth a look: `shared_phone` (one phone used for two people), `impossible_travel`,
   `sign_count_regression` (a cloned passkey), `new_device`, `no_gps`.
+- Each employee can have up to **3 devices** by default (Mobile Punch Settings > Most Devices per Employee). At the limit, revoke one in the Phone Passkeys list before issuing a new link.
 - **Lost or stolen phone**: Employee > Biometric Access > **Revoke All Phones**, then issue a new link.
   Employees who leave or become Inactive lose their phones automatically.
 - Each night, punch coordinates older than the retention period (90 days) are blanked.

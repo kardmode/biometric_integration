@@ -67,6 +67,19 @@ def notify_pending(doc):
         frappe.log_error(title="Mobile punch review alert failed", message=frappe.get_traceback())
 
 
+def notify_enrolled(passkey, via):
+    """A phone was just enrolled: tell every HR Manager who and which phone, so a surprise is noticed."""
+    if not _setting("notify_hr_on_enrolment"):
+        return
+    try:
+        employee_name = frappe.db.get_value("Employee", passkey.employee, "employee_name") or passkey.employee
+        subject = _("Device enrolled: {0} added '{1}' using {2}").format(employee_name, passkey.device_label, _(via))
+        for user in hr_recipients():
+            _log(user, subject, passkey, document_type="Employee Passkey")
+    except Exception:
+        frappe.log_error(title="Mobile punch enrolment alert failed", message=frappe.get_traceback())
+
+
 def notify_decision(doc, status, reviewer, note=None):
     """HR decided: tell the employee, in-app if they have a login, by email if that is switched on."""
     try:

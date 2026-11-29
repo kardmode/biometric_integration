@@ -95,6 +95,21 @@ def get_setting(fieldname, default):
     return type(default)(frappe.utils.cint(row)) if isinstance(default, (int, bool)) else row
 
 
+def fill_missing_defaults():
+    """
+    Store the documented default for every Mobile Punch Settings field that has no saved value yet.
+    A Single that existed before a field was added shows the new field empty in the desk (a tick-box shows
+    unticked), and the next save would store that as a deliberate choice. Runs after every migrate and only
+    touches fields with no stored value, so nothing HR has set is changed.
+    """
+    meta = frappe.get_meta(SETTINGS)
+    stored = {row[0] for row in frappe.db.sql("select field from `tabSingles` where doctype = %s", SETTINGS)}
+    for df in meta.fields:
+        if df.default in (None, "") or df.fieldname in stored or df.fieldtype in frappe.model.no_value_fields:
+            continue
+        frappe.db.set_single_value(SETTINGS, df.fieldname, df.default)
+
+
 def is_enabled():
     return bool(get_setting("enabled", 0))
 

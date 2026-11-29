@@ -88,7 +88,10 @@ doctype_list_js = {"Mobile Punch": ["public/js/mobile_punch.js", "public/js/mobi
 
 # before_install = "biometric_integration.install.before_install"
 # after_install = "biometric_integration.install.after_install"
-after_migrate = "biometric_integration.biometric_integration.setup.setup_custom_fields"
+after_migrate = [
+    "biometric_integration.biometric_integration.setup.setup_custom_fields",
+    "biometric_integration.biometric_integration.mobile.config.fill_missing_defaults",
+]
 
 # Uninstallation
 # ------------

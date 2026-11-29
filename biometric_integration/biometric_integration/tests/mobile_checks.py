@@ -864,7 +864,7 @@ class TestLanguages(MobileCase):
         for name in ("punch.py", "door.py", "enrol.py", "api.py"):
             source = open(os.path.join(mobile_dir, name), encoding="utf8").read()
             for found in re.findall(r'_\(\s*"((?:[^"\\]|\\.)*)"', source):
-                if "passkey(s)" not in found and "Only an Active employee" not in found:  # shown to HR in the desk, not on the phone
+                if not any(note in found for note in ("passkey(s)", "Only an Active employee", "the most allowed")):  # shown to HR in the desk, not on the phone
                     wanted.add(found.replace('\\"', '"'))
         wanted.add(config.GENERIC_FAILURE)
         for lang in ("ar", "hi", "ur"):
@@ -1096,6 +1096,140 @@ class TestDesktop(MobileCase):
             self.assertEqual(pulse.call_count, 2)
 
 
+class TestEnrolmentLinkAndAlert(MobileCase):
+    def hr_user(self):
+        user = frappe.get_doc({"doctype": "User", "email": "zz.enrol.hr@example.com", "first_name": "ZZ", "send_welcome_email": 0}).insert(ignore_permissions=True)
+        user.add_roles("HR Manager")
+        return user.name
+
+    def hours_left(self, link):
+        return (frappe.utils.get_datetime(link["expires_on"]) - now_datetime()).total_seconds() / 3600
+
+    def test_migrate_stores_defaults_for_fields_added_after_the_settings_were_saved(self):
+        frappe.db.sql("delete from `tabSingles` where doctype = %s", config.SETTINGS)
+        frappe.db.set_single_value(config.SETTINGS, "enabled", 1)  # an earlier choice that must survive
+        frappe.db.set_single_value(config.SETTINGS, "cooldown_minutes", 9)
+        config.fill_missing_defaults()
+        stored = {row[0]: row[1] for row in frappe.db.sql("select field, value from `tabSingles` where doctype = %s", config.SETTINGS)}
+        self.assertEqual(stored["enrol_link_hours"], "4")
+        self.assertEqual(stored["notify_hr_on_enrolment"], "1")
+        self.assertEqual(stored["desktop_browser_action"], "Send to review")
+        self.assertEqual(stored["door_quiet_from_hour"], "22")
+        self.assertEqual(stored["max_devices_per_employee"], "3")
+        self.assertEqual((stored["enabled"], stored["cooldown_minutes"]), ("1", "9"))
+        self.assertNotIn("origin", stored)  # no default, nothing invented
+        config.fill_missing_defaults()  # a second run changes nothing
+        self.assertEqual(frappe.db.get_single_value(config.SETTINGS, "cooldown_minutes"), 9)
+
+    def test_the_hook_is_registered(self):
+        from biometric_integration import hooks
+
+        self.assertIn("biometric_integration.biometric_integration.mobile.config.fill_missing_defaults", hooks.after_migrate)
+
+    def test_a_link_lives_four_hours_unless_the_setting_says_otherwise(self):
+        frappe.db.sql("delete from `tabSingles` where doctype = %s and field = 'enrol_link_hours'", config.SETTINGS)
+        self.assertAlmostEqual(self.hours_left(enrol.issue_link(self.emps[1].name)), 4, delta=0.05)
+        frappe.db.set_single_value(config.SETTINGS, "enrol_link_hours", 2)
+        self.assertAlmostEqual(self.hours_left(enrol.issue_link(self.emps[2].name)), 2, delta=0.05)
+
+    def test_zero_and_silly_values_are_handled(self):
+        frappe.db.set_single_value(config.SETTINGS, "enrol_link_hours", 0)
+        self.assertEqual(enrol.link_valid_hours(), 4)
+        frappe.db.set_single_value(config.SETTINGS, "enrol_link_hours", -5)
+        self.assertEqual(enrol.link_valid_hours(), 4)
+        frappe.db.set_single_value(config.SETTINGS, "enrol_link_hours", 500)
+        self.assertEqual(enrol.link_valid_hours(), 72)
+
+    def test_an_expired_link_is_refused(self):
+        link = enrol.issue_link(self.emps[1].name)
+        token = link["url"].split("enrol=")[1]
+        row = enrol.get_valid_link(token)
+        frappe.db.set_value("Passkey Enrolment Link", row.name, "expires_on", frappe.utils.add_to_date(now_datetime(), minutes=-1))
+        with self.assertRaises(config.MobilePunchError):
+            enrol.get_valid_link(token)
+
+    def test_hr_is_told_who_enrolled_which_phone_without_the_link(self):
+        hr = self.hr_user()
+        token, name = self.enrol_phone(self.emps[1].name, SoftAuthenticator(seed="third"), label="Karan's new phone")
+        rows = frappe.get_all("Notification Log", filters={"for_user": hr, "document_type": "Employee Passkey"}, fields=["subject", "document_name"])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].document_name, name)
+        self.assertIn("Karan's new phone", rows[0].subject)
+        self.assertIn(frappe.db.get_value("Employee", self.emps[1].name, "employee_name"), rows[0].subject)
+        self.assertIn("a link from HR", rows[0].subject)
+        self.assertNotIn(token, rows[0].subject)
+
+    def test_the_enrolment_alert_can_be_switched_off(self):
+        hr = self.hr_user()
+        frappe.db.set_single_value(config.SETTINGS, "notify_hr_on_enrolment", 0)
+        self.enrol_phone(self.emps[1].name, SoftAuthenticator(seed="fourth"))
+        self.assertEqual(frappe.get_all("Notification Log", filters={"for_user": hr, "document_type": "Employee Passkey"}), [])
+
+    def test_a_failing_alert_does_not_stop_the_enrolment(self):
+        from biometric_integration.biometric_integration.mobile import alerts
+
+        with mock.patch.object(alerts, "_log", side_effect=RuntimeError("boom")):
+            self.hr_user()
+            token, name = self.enrol_phone(self.emps[1].name, SoftAuthenticator(seed="fifth"))
+        self.assertTrue(frappe.db.exists("Employee Passkey", name))
+
+
+class TestDeviceLimit(MobileCase):
+    """Most devices per employee."""
+
+    def passkeys(self):
+        return frappe.get_all("Employee Passkey", filters={"employee": self.emp}, fields=["name", "enabled"])
+
+    def test_default_is_three_and_the_setting_is_clamped(self):
+        frappe.db.sql("delete from `tabSingles` where doctype = %s and field = 'max_devices_per_employee'", config.SETTINGS)
+        self.assertEqual(enrol.max_devices(), 3)
+        for stored, expected in ((0, 3), (-2, 3), (1, 1), (7, 7), (50, 10)):
+            frappe.db.set_single_value(config.SETTINGS, "max_devices_per_employee", stored)
+            self.assertEqual(enrol.max_devices(), expected)
+
+    def test_enrolment_stops_at_the_limit_and_a_revoked_device_makes_room(self):
+        frappe.db.set_single_value(config.SETTINGS, "max_devices_per_employee", 2)
+        self.enrol_phone(self.emp, SoftAuthenticator(seed="second device"), label="Second")  # 1 + 1 = 2
+        with self.assertRaises(frappe.ValidationError):
+            enrol.issue_link(self.emp)  # HR is told before a link is sent
+        with self.assertRaises(config.MobilePunchError) as ctx:
+            enrol.start(self.emp, enrol.PURPOSE_SELF)
+        self.assertIn("most devices", str(ctx.exception))
+        frappe.db.set_value("Employee Passkey", self.passkeys()[0].name, "enabled", 0)
+        self.assertTrue(enrol.issue_link(self.emp)["url"])  # a disabled one no longer counts
+
+    def test_two_links_used_at_the_same_moment_cannot_both_fit(self):
+        frappe.db.set_single_value(config.SETTINGS, "max_devices_per_employee", 2)
+        links = []
+        for _i in range(2):
+            token = enrol.issue_link(self.emp)["url"].split("enrol=")[1]
+            row = enrol.get_valid_link(token)
+            links.append((row, enrol.start(self.emp, enrol.PURPOSE_LINK, row.name)))
+        first, second = links
+        auth_a, auth_b = SoftAuthenticator(seed="race a"), SoftAuthenticator(seed="race b")
+        credential_a = auth_a.registration(challenge_b64=first[1]["options"]["challenge"], rp_id=RP, origin=ORIGIN)
+        credential_b = auth_b.registration(challenge_b64=second[1]["options"]["challenge"], rp_id=RP, origin=ORIGIN)
+        enrol.finish(credential_a, enrol.PURPOSE_LINK, employee=self.emp, link_name=first[0].name, device_label="A", consent=True)
+        with self.assertRaises(config.MobilePunchError):
+            enrol.finish(credential_b, enrol.PURPOSE_LINK, employee=self.emp, link_name=second[0].name, device_label="B", consent=True)
+        self.assertEqual(len([p for p in self.passkeys() if p.enabled]), 2)
+
+    def test_the_limit_is_per_employee(self):
+        frappe.db.set_single_value(config.SETTINGS, "max_devices_per_employee", 1)
+        self.assertTrue(enrol.issue_link(self.emps[1].name)["url"])  # someone else is not affected
+
+    def test_the_new_wording_and_the_alert_say_device(self):
+        hr = frappe.get_doc({"doctype": "User", "email": "zz.limit.hr@example.com", "first_name": "ZZ", "send_welcome_email": 0}).insert(ignore_permissions=True)
+        hr.add_roles("HR Manager")
+        self.enrol_phone(self.emps[1].name, SoftAuthenticator(seed="wording"), label="Tablet")
+        subject = frappe.get_all("Notification Log", filters={"for_user": hr.name, "document_type": "Employee Passkey"}, pluck="subject")[0]
+        self.assertTrue(subject.startswith("Device enrolled:"))
+        self.assertIn("Tablet", subject)
+        meta = frappe.get_meta(config.SETTINGS)
+        self.assertIn("Device", meta.get_field("notify_hr_on_enrolment").label)
+        self.assertIn("Devices", meta.get_field("max_devices_per_employee").label)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("site")
@@ -1109,7 +1243,7 @@ def main():
     frappe.db.commit = _refuse_commit
     try:
         suite = unittest.TestSuite()
-        for case in (TestEnrolment, TestPunch, TestMaintenanceAndEndpoints, TestDoor, TestReportAndForms, TestAlerts, TestExtras, TestLanguages, TestTimezones, TestDesktop):
+        for case in (TestEnrolment, TestPunch, TestMaintenanceAndEndpoints, TestDoor, TestReportAndForms, TestAlerts, TestExtras, TestLanguages, TestTimezones, TestDesktop, TestEnrolmentLinkAndAlert, TestDeviceLimit):
             for t in unittest.defaultTestLoader.loadTestsFromTestCase(case):
                 if not args.pattern or args.pattern.lower() in t.id().lower():
                     suite.addTest(t)

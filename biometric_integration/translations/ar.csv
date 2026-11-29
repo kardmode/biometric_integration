@@ -77,6 +77,7 @@ Your punch was saved but the attendance entry could not be created. HR has been 
 "You already punched a moment ago, so this one was not counted again.",لقد سجّلت حضورك للتو، لذلك لم يُحتسب هذا مرة أخرى.
 Please use your phone to punch.,يرجى استخدام هاتفك لتسجيل الحضور.
 Please use your phone to open doors.,يرجى استخدام هاتفك لفتح الأبواب.
+You already have the most devices set up. Ask HR.,لديك بالفعل أقصى عدد من الأجهزة المُعدّة. اسأل الموارد البشرية.
 Punch recorded.,تم تسجيل الحضور.
 Punch requests without GPS are not allowed. Ask HR.,طلبات التسجيل بدون موقع غير مسموحة. اسأل الموارد البشرية.
 Please say briefly why GPS did not work.,يرجى ذكر سبب عدم عمل الموقع باختصار.
