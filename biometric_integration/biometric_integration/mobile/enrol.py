@@ -163,12 +163,13 @@ def finish(credential, purpose, employee=None, link_name=None, device_label=None
     _check_room(employee)  # again here: two links used at the same moment must not both fit
 
     if link_name:
-        # single use, even if two requests race
+        # Single use, even if two requests race: only the request whose UPDATE actually changed the row
+        # (used_on was still empty) may go on. A second one finds it already used and changes nothing.
         frappe.db.sql(
             "UPDATE `tabPasskey Enrolment Link` SET used_on = %s WHERE name = %s AND used_on IS NULL",
             (now_datetime(), link_name),
         )
-        if not frappe.db.sql("SELECT used_on FROM `tabPasskey Enrolment Link` WHERE name = %s", link_name)[0][0]:
+        if frappe.db.sql("SELECT ROW_COUNT()")[0][0] != 1:
             raise config.MobilePunchError(config.GENERIC_FAILURE)
 
     passkey = frappe.get_doc(

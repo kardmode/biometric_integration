@@ -1214,6 +1214,22 @@ class TestDeviceLimit(MobileCase):
             enrol.finish(credential_b, enrol.PURPOSE_LINK, employee=self.emp, link_name=second[0].name, device_label="B", consent=True)
         self.assertEqual(len([p for p in self.passkeys() if p.enabled]), 2)
 
+    def test_a_link_passed_around_enrols_only_one_device_even_if_two_finish_together(self):
+        # both people got a challenge from the same link before either finished; the page's own
+        # "is the link still valid" check has already passed for both, so enrol.finish itself must refuse
+        token = enrol.issue_link(self.emp)["url"].split("enrol=")[1]
+        row = enrol.get_valid_link(token)
+        first = enrol.start(self.emp, enrol.PURPOSE_LINK, row.name)
+        second = enrol.start(self.emp, enrol.PURPOSE_LINK, row.name)
+        auth_a, auth_b = SoftAuthenticator(seed="shared link a"), SoftAuthenticator(seed="shared link b")
+        credential_a = auth_a.registration(challenge_b64=first["options"]["challenge"], rp_id=RP, origin=ORIGIN)
+        credential_b = auth_b.registration(challenge_b64=second["options"]["challenge"], rp_id=RP, origin=ORIGIN)
+        before = frappe.db.count("Employee Passkey", {"employee": self.emp})
+        enrol.finish(credential_a, enrol.PURPOSE_LINK, employee=self.emp, link_name=row.name, device_label="A", consent=True)
+        with self.assertRaises(config.MobilePunchError):
+            enrol.finish(credential_b, enrol.PURPOSE_LINK, employee=self.emp, link_name=row.name, device_label="B", consent=True)
+        self.assertEqual(frappe.db.count("Employee Passkey", {"employee": self.emp}), before + 1)
+
     def test_the_limit_is_per_employee(self):
         frappe.db.set_single_value(config.SETTINGS, "max_devices_per_employee", 1)
         self.assertTrue(enrol.issue_link(self.emps[1].name)["url"])  # someone else is not affected
