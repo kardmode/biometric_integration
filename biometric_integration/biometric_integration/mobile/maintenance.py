@@ -21,6 +21,13 @@ def disable_passkeys(employee):
     )
 
 
+def revoke_all(employee):
+    """HR action for a lost or stolen phone: disable every passkey of the employee. Returns how many."""
+    count = frappe.db.count("Employee Passkey", {"employee": employee, "enabled": 1})
+    disable_passkeys(employee)
+    return count
+
+
 def revoke_inactive_passkeys():
     """Daily safety net for status changes that bypassed the doc event (imports, SQL)."""
     frappe.db.sql(

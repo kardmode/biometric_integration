@@ -29,7 +29,7 @@ def hr_recipients():
     return frappe.get_all("User", filters={"name": ["in", users], "enabled": 1}, pluck="name")
 
 
-def _log(for_user, subject, doc, from_user=None):
+def _log(for_user, subject, doc, from_user=None, document_type="Mobile Punch"):
     frappe.get_doc(
         {
             "doctype": "Notification Log",
@@ -37,7 +37,7 @@ def _log(for_user, subject, doc, from_user=None):
             "for_user": for_user,
             "from_user": from_user or "Administrator",
             "subject": subject,
-            "document_type": "Mobile Punch",
+            "document_type": document_type,
             "document_name": doc.name,
         }
     ).insert(ignore_permissions=True)
@@ -49,7 +49,13 @@ def notify_pending(doc):
         return
     try:
         employee_name = frappe.db.get_value("Employee", doc.employee, "employee_name") or doc.employee
-        where = f"{round(doc.distance_m or 0)} m from {doc.site}" if doc.site else "no matching site"
+        flags = (doc.get("flags_text") or "") if hasattr(doc, "get") else ""
+        if "no_gps" in flags:
+            where = "GPS not working"
+        elif "shared_phone" in flags:
+            where = "same phone as another employee"
+        else:
+            where = f"{round(doc.distance_m or 0)} m from {doc.site}" if doc.site else "no matching site"
         subject = _("Phone punch needs review: {0}, {1}").format(employee_name, where)
         for user in hr_recipients():
             _log(user, subject, doc)
@@ -74,3 +80,46 @@ def notify_decision(doc, status, reviewer, note=None):
             frappe.sendmail(recipients=[address], subject=_("Phone punch {0}").format(verdict), message=subject, delayed=True)
     except Exception:
         frappe.log_error(title="Mobile punch decision alert failed", message=frappe.get_traceback())
+
+
+def _in_quiet_hours(moment, start, end):
+    """True when a datetime falls between two times of day; the window may wrap past midnight."""
+    t = moment.time()
+    return (start <= t < end) if start <= end else (t >= start or t < end)
+
+
+def door_digest():
+    """
+    Daily: tell HR about phone door unlocks that happened in the quiet hours, or several refused tries.
+    Sent once per run and only when there is something to report.
+    """
+    if not config.is_enabled() or not config.get_setting("door_digest_enabled", 1):
+        return None
+    try:
+        start = frappe.utils.get_time(config.get_setting("door_quiet_from", "22:00:00"))
+        end = frappe.utils.get_time(config.get_setting("door_quiet_to", "05:00:00"))
+        since = frappe.utils.add_to_date(frappe.utils.now_datetime(), hours=-24)
+        rows = frappe.get_all(
+            "Door Access Log",
+            filters={"access_method": "Mobile Passkey", "timestamp": [">=", since]},
+            fields=["name", "status", "timestamp", "employee_name", "device"],
+            order_by="timestamp asc",
+        )
+        odd = [r for r in rows if r.status == "Granted" and _in_quiet_hours(frappe.utils.get_datetime(r.timestamp), start, end)]
+        denied = [r for r in rows if r.status == "Denied"]
+        if not odd and len(denied) < 3:
+            return None
+        parts = []
+        if odd:
+            who = ", ".join(sorted({r.employee_name or "unknown" for r in odd}))
+            parts.append(_("{0} phone door unlock(s) between {1} and {2} ({3})").format(len(odd), start, end, who))
+        if len(denied) >= 3:
+            parts.append(_("{0} phone door unlock(s) refused").format(len(denied)))
+        subject = "; ".join(parts)
+        anchor = frappe._dict(name=(odd or denied)[0].name)
+        for user in hr_recipients():
+            _log(user, subject, anchor, document_type="Door Access Log")
+        return subject
+    except Exception:
+        frappe.log_error(title="Phone door digest failed", message=frappe.get_traceback())
+        return None

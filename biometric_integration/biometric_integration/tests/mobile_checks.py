@@ -647,6 +647,203 @@ class TestAlerts(MobileCase):
         self.assertIn("rejected", self.notes(self.staff, result["punch"])[0].subject)
 
 
+class TestExtras(MobileCase):
+    """History, punch requests without GPS, shared-phone check, revoke all, door digest."""
+
+    def history_assertion(self):
+        options = punch.issue_options(purpose="history")
+        self.counter += 1
+        return self.auth.assertion(challenge_b64=options["challenge"], rp_id=RP, origin=ORIGIN, sign_count=self.counter)
+
+    def request(self, reason="Basement store, no signal", **kw):
+        return punch.request_without_gps(self.assertion(), reason, **kw)
+
+    def test_history_lists_punches_without_coordinates_and_needs_its_own_challenge(self):
+        self.do_punch()
+        self.do_punch(lat=FAR[0], lng=FAR[1])
+        result = punch.recent_history(self.history_assertion())
+        self.assertTrue(result["ok"])
+        self.assertEqual([p["status"] for p in result["punches"]], ["Pending Review", "Accepted"])
+        self.assertTrue(all("latitude" not in p and "longitude" not in p for p in result["punches"]))
+        with self.assertRaises(config.MobilePunchError):
+            punch.recent_history(self.assertion())  # a punch challenge is not a history challenge
+
+    def test_request_without_gps_goes_to_review_and_approval_makes_the_checkin(self):
+        result = self.request()
+        self.assertEqual(result["status"], "Pending Review")
+        row = frappe.get_doc("Mobile Punch", result["punch"])
+        self.assertIn("no_gps", row.flags_text)
+        self.assertEqual(row.request_reason, "Basement store, no signal")
+        self.assertFalse(row.site)
+        self.assertEqual(self.checkins(), [])
+        review.review([row.name], "approve")
+        checkins = self.checkins()
+        self.assertEqual(len(checkins), 1)
+        self.assertEqual(checkins[0].device_id, "Mobile")
+
+    def test_request_rules(self):
+        with self.assertRaises(config.MobilePunchError):
+            self.request(reason="x")
+        frappe.db.set_single_value(config.SETTINGS, "max_no_gps_requests_per_day", 2)
+        self.request()
+        self.request()
+        with self.assertRaises(config.MobilePunchError):
+            self.request()
+        frappe.db.set_single_value(config.SETTINGS, "allow_no_gps_requests", 0)
+        with self.assertRaises(config.MobilePunchError):
+            self.request()
+
+    def test_a_request_without_gps_is_not_used_as_the_last_known_position(self):
+        self.request()
+        result = self.do_punch()
+        self.assertEqual(result["status"], "Accepted")
+        self.assertNotIn("impossible_travel", frappe.db.get_value("Mobile Punch", result["punch"], "flags_text") or "")
+
+    def test_one_phone_punching_for_two_people_is_held_for_review(self):
+        second_auth = SoftAuthenticator(seed="buddy")
+        self.enrol_phone(self.emps[1].name, second_auth)
+        first = punch.submit(self.assertion(), LAT, LNG, 9, ip="10.0.0.5", user_agent="UA-1")
+        self.assertEqual(first["status"], "Accepted")
+        options = punch.issue_options()
+        assertion = second_auth.assertion(challenge_b64=options["challenge"], rp_id=RP, origin=ORIGIN, sign_count=1)
+        second = punch.submit(assertion, LAT, LNG, 9, ip="10.0.0.5", user_agent="UA-1")
+        self.assertEqual(second["status"], "Pending Review")
+        self.assertIn("shared_phone", frappe.db.get_value("Mobile Punch", second["punch"], "flags_text"))
+        # a different fix, even next to the first, is a different phone
+        options = punch.issue_options()
+        assertion = second_auth.assertion(challenge_b64=options["challenge"], rp_id=RP, origin=ORIGIN, sign_count=2)
+        third = punch.submit(assertion, LAT + 0.00002, LNG, 9, ip="10.0.0.5", user_agent="UA-1")
+        self.assertNotIn("shared_phone", frappe.db.get_value("Mobile Punch", third["punch"], "flags_text") or "")
+
+    def test_shared_phone_is_a_blocking_flag_and_pure_flag_logic(self):
+        from biometric_integration.biometric_integration.mobile import geo
+
+        self.assertIn("shared_phone", geo.collect_flags(shared_phone=True))
+        self.assertTrue(geo.has_blocking_flag(["shared_phone"]))
+        self.assertEqual(geo.decide_status(True, "Review", ["shared_phone"]), "Pending Review")
+
+    def test_revoke_all_phones_disables_every_passkey_and_leaves_a_comment(self):
+        self.enrol_phone(self.emp, SoftAuthenticator(seed="spare"), label="Spare phone")
+        self.assertEqual(api.revoke_all_phones(self.emp)["revoked"], 2)
+        self.assertEqual(frappe.db.count("Employee Passkey", {"employee": self.emp, "enabled": 1}), 0)
+        self.assertTrue(frappe.db.exists("Comment", {"reference_doctype": "Employee", "reference_name": self.emp, "content": ["like", "%phones revoked%"]}))
+        self.refused()
+        frappe.set_user("Guest")
+        try:
+            with self.assertRaises(frappe.PermissionError):
+                api.revoke_all_phones(self.emp)
+        finally:
+            frappe.set_user("Administrator")
+
+    def test_door_digest_reports_odd_hours_unlocks_once_there_is_something(self):
+        from biometric_integration.biometric_integration.access_log import log_door_event
+        from biometric_integration.biometric_integration.mobile import alerts
+
+        hr = frappe.get_doc({"doctype": "User", "email": "zz.digest.hr@example.com", "first_name": "ZZ", "send_welcome_email": 0}).insert(ignore_permissions=True)
+        hr.add_roles("HR Manager")
+        dev = self.make_device("ZZ Digest Door")
+        self.assertIsNone(alerts.door_digest())  # nothing yet
+        log_door_event(device=dev.name, status="Granted", access_method="Mobile Passkey", employee=self.emp, employee_name="ZZ Person")
+        frappe.db.set_single_value(config.SETTINGS, "door_quiet_from", "00:00:00")
+        frappe.db.set_single_value(config.SETTINGS, "door_quiet_to", "23:59:59")
+        subject = alerts.door_digest()
+        self.assertIn("1 phone door unlock", subject)
+        self.assertIn(frappe.db.get_value("Employee", self.emp, "employee_name"), subject)
+        self.assertTrue(frappe.get_all("Notification Log", filters={"for_user": hr.name, "document_type": "Door Access Log"}))
+        frappe.db.set_single_value(config.SETTINGS, "door_digest_enabled", 0)
+        self.assertIsNone(alerts.door_digest())
+
+    def test_quiet_hours_window_may_wrap_midnight(self):
+        from datetime import datetime, time
+
+        from biometric_integration.biometric_integration.mobile import alerts
+
+        night = (time(22, 0), time(5, 0))
+        self.assertTrue(alerts._in_quiet_hours(datetime(2026, 1, 1, 23, 30), *night))
+        self.assertTrue(alerts._in_quiet_hours(datetime(2026, 1, 1, 4, 59), *night))
+        self.assertFalse(alerts._in_quiet_hours(datetime(2026, 1, 1, 12, 0), *night))
+        self.assertFalse(alerts._in_quiet_hours(datetime(2026, 1, 1, 5, 0), *night))
+
+
+class TestLanguages(MobileCase):
+    def tearDown(self):
+        frappe.local.lang = "en"
+        frappe.form_dict.pop("lang", None)
+        frappe.form_dict.pop("token", None)
+        super().tearDown()
+
+    def test_every_page_and_server_message_has_all_three_translations(self):
+        import csv
+        import re
+
+        from biometric_integration.biometric_integration.mobile import i18n
+
+        base = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "translations")
+        wanted = set(i18n.CLIENT_STRINGS)
+        mobile_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "mobile")
+        for name in ("punch.py", "door.py", "enrol.py", "api.py"):
+            source = open(os.path.join(mobile_dir, name), encoding="utf8").read()
+            for found in re.findall(r'_\(\s*"((?:[^"\\]|\\.)*)"', source):
+                if "passkey(s)" not in found and "Only an Active employee" not in found:  # shown to HR in the desk, not on the phone
+                    wanted.add(found.replace('\\"', '"'))
+        wanted.add(config.GENERIC_FAILURE)
+        for lang in ("ar", "hi", "ur"):
+            with open(os.path.join(base, lang + ".csv"), encoding="utf8", newline="") as handle:
+                table = {row[0]: row[1] for row in csv.reader(handle) if len(row) >= 2}
+            missing = sorted(s for s in wanted if not table.get(s))
+            self.assertEqual(missing, [], f"{lang} is missing translations")
+            for source, translated in table.items():
+                self.assertEqual(source.count("{0}"), translated.count("{0}"), f"{lang}: placeholder differs in {source!r}")
+                self.assertEqual(source.count("{1}"), translated.count("{1}"), f"{lang}: placeholder differs in {source!r}")
+
+    def test_the_phone_gets_messages_and_notice_in_its_language(self):
+        frappe.translate.clear_cache()
+        frappe.form_dict.lang = "ar"
+        frappe.form_dict.token = "not-a-link"
+        result = api.enrol_start()
+        self.assertFalse(result["ok"])
+        self.assertNotEqual(result["message"], "This link is not valid or has expired. Ask HR for a new one.")
+        self.assertIn("الرابط", result["message"])
+        status = api.status()
+        self.assertTrue(status["consent"]["version"].endswith("/ar"))
+        self.assertIn("هاتفك", status["consent"]["text"])
+        frappe.form_dict.lang = "hi"
+        self.assertTrue(api.status()["consent"]["version"].endswith("/hi"))
+        frappe.form_dict.lang = "en"
+        self.assertEqual(api.status()["consent"]["version"], config.CONSENT_VERSION)
+        frappe.form_dict.lang = "fr"  # unsupported: falls back to English
+        self.assertEqual(api.status()["consent"]["version"], config.CONSENT_VERSION)
+
+    def test_a_translation_record_in_the_desk_overrides_the_notice(self):
+        frappe.translate.clear_cache()
+        frappe.get_doc(
+            {"doctype": "Translation", "language": "ur", "source_text": config.CONSENT_TEXT, "translated_text": "ZZ counsel wording"}
+        ).insert(ignore_permissions=True)
+        frappe.translate.clear_cache()
+        frappe.form_dict.lang = "ur"
+        self.assertEqual(api.status()["consent"]["text"], "ZZ counsel wording")
+
+    def test_the_page_is_translated_and_right_to_left_for_arabic_and_urdu(self):
+        import json
+
+        from biometric_integration.www import punch as page
+
+        frappe.translate.clear_cache()
+        frappe.set_user("Guest")
+        self.addCleanup(frappe.set_user, "Administrator")
+        for lang, direction in (("ar", "rtl"), ("ur", "rtl"), ("hi", "ltr"), ("en", "ltr"), ("xx", "ltr")):
+            frappe.form_dict.lang = lang
+            context = frappe._dict()
+            page.get_context(context)
+            self.assertEqual(context.dir, direction)
+            strings = json.loads(context.i18n_json)
+            if lang in ("ar", "ur", "hi"):
+                self.assertNotEqual(strings["Punch"], "Punch")
+            else:
+                self.assertEqual(strings["Punch"], "Punch")
+        frappe.local.lang = "en"
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("site")
@@ -660,7 +857,7 @@ def main():
     frappe.db.commit = _refuse_commit
     try:
         suite = unittest.TestSuite()
-        for case in (TestEnrolment, TestPunch, TestMaintenanceAndEndpoints, TestDoor, TestReportAndForms, TestAlerts):
+        for case in (TestEnrolment, TestPunch, TestMaintenanceAndEndpoints, TestDoor, TestReportAndForms, TestAlerts, TestExtras, TestLanguages):
             for t in unittest.defaultTestLoader.loadTestsFromTestCase(case):
                 if not args.pattern or args.pattern.lower() in t.id().lower():
                     suite.addTest(t)

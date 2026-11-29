@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{ lang }}" dir="{{ dir }}">
 <head>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -17,48 +17,66 @@
 	<header class="punch-bar">
 		{% if brand_logo %}<img src="{{ brand_logo }}" alt="" class="punch-logo">{% endif %}
 		<span class="punch-brand">{{ brand_name }}</span>
+		<select id="lang" class="form-control punch-lang" aria-label="Language"></select>
 	</header>
 
 	<main id="app" aria-live="polite">
 		<div class="card punch-card">
 			<div class="card-body">
-				<h1 id="title" class="punch-title">Punch</h1>
+				<h1 id="title" class="punch-title" data-i18n="Punch">Punch</h1>
 				<p id="who" class="text-muted"></p>
 
-				<section id="view-loading"><p class="text-muted">Loading…</p></section>
+				<section id="view-loading"><p class="text-muted" data-i18n="Loading…">Loading…</p></section>
 
 				<section id="view-off" hidden>
-					<p>Phone punching is not switched on. Ask HR.</p>
+					<p data-i18n="Phone punching is not switched on. Ask HR.">Phone punching is not switched on. Ask HR.</p>
 				</section>
 
 				<section id="view-enrol" hidden>
-					<p id="enrol-intro">Set up this phone to punch.</p>
+					<p id="enrol-intro" data-i18n="Set up this phone to punch.">Set up this phone to punch.</p>
 					<div id="consent" class="notice"></div>
 					<div class="form-check my-3">
 						<input class="form-check-input" type="checkbox" id="consent-ok">
-						<label class="form-check-label" for="consent-ok">I have read this and agree.</label>
+						<label class="form-check-label" for="consent-ok" data-i18n="I have read this and agree.">I have read this and agree.</label>
 					</div>
 					<div class="form-group">
-						<input id="label" type="text" class="form-control" maxlength="60" placeholder="Name this phone (for example, My iPhone)" autocomplete="off">
+						<input id="label" type="text" class="form-control" maxlength="60" placeholder="Name this phone (for example, My iPhone)" data-i18n-ph="Name this phone (for example, My iPhone)" autocomplete="off">
 					</div>
-					<button id="enrol-btn" class="btn btn-primary btn-lg btn-block big" disabled>Create passkey</button>
+					<button id="enrol-btn" class="btn btn-primary btn-lg btn-block big" disabled data-i18n="Create passkey">Create passkey</button>
 				</section>
 
 				<section id="view-punch" hidden>
-					<p class="text-muted">Allow location when asked. You will confirm with your face, fingerprint or PIN.</p>
-					<button id="punch-btn" class="btn btn-primary btn-lg btn-block big" disabled>Punch</button>
-					<button id="door-btn" class="btn btn-default btn-lg btn-block big" disabled hidden>Open a door</button>
+					<p class="text-muted" data-i18n="Allow location when asked. You will confirm with your face, fingerprint or PIN.">Allow location when asked. You will confirm with your face, fingerprint or PIN.</p>
+					<button id="punch-btn" class="btn btn-primary btn-lg btn-block big" disabled data-i18n="Punch">Punch</button>
+					<button id="door-btn" class="btn btn-default btn-lg btn-block big" disabled hidden data-i18n="Open a door">Open a door</button>
+					<button id="history-btn" class="btn btn-default btn-block mt-3" disabled data-i18n="My recent punches">My recent punches</button>
 					<p id="hint" class="text-muted small mt-3"></p>
-					<p id="session-only" class="small mt-3" hidden><a href="#" id="add-phone">Add this phone to my account</a></p>
+					<p id="session-only" class="small mt-3" hidden><a href="#" id="add-phone" data-i18n="Add this phone to my account">Add this phone to my account</a></p>
+				</section>
+
+				<section id="view-request" hidden>
+					<p data-i18n="GPS not working? Tell HR why. You will still confirm with your face, fingerprint or PIN, and HR will decide.">GPS not working? Tell HR why. You will still confirm with your face, fingerprint or PIN, and HR will decide.</p>
+					<div class="form-group">
+						<textarea id="reason" class="form-control" rows="3" maxlength="500" placeholder="Why is GPS not working? (for example, I am in the basement store)" data-i18n-ph="Why is GPS not working? (for example, I am in the basement store)"></textarea>
+					</div>
+					<button id="send-request" class="btn btn-primary btn-lg btn-block big" disabled data-i18n="Send request">Send request</button>
+					<button id="request-back" class="btn btn-default btn-block mt-3" data-i18n="Back">Back</button>
+				</section>
+
+				<section id="view-history" hidden>
+					<div id="history-list"></div>
+					<button id="history-back" class="btn btn-default btn-block mt-3" data-i18n="Back">Back</button>
 				</section>
 
 				<section id="view-result" hidden>
 					<div id="result" class="result"></div>
-					<button id="again-btn" class="btn btn-default btn-lg btn-block big">Done</button>
+					<button id="request-link" class="btn btn-default btn-block mb-2" hidden data-i18n="Location not working? Send a request to HR">Location not working? Send a request to HR</button>
+					<button id="again-btn" class="btn btn-default btn-lg btn-block big" data-i18n="Done">Done</button>
 				</section>
 			</div>
 		</div>
 	</main>
+	<script>window.PUNCH_I18N = {{ i18n_json | safe }};</script>
 	<script src="/assets/biometric_integration/punch/punch.js?v={{ version }}"></script>
 </body>
 </html>

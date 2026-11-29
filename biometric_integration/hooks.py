@@ -188,7 +188,8 @@ scheduler_events = {
         "biometric_integration.biometric_integration.employee_sync.revoke_departed_employees",
         "biometric_integration.biometric_integration.events.purge_old_events",
         "biometric_integration.biometric_integration.mobile.maintenance.revoke_inactive_passkeys",
-        "biometric_integration.biometric_integration.mobile.maintenance.purge_old_coordinates"
+        "biometric_integration.biometric_integration.mobile.maintenance.purge_old_coordinates",
+        "biometric_integration.biometric_integration.mobile.alerts.door_digest"
     ]
 }
 # 	"all": [

@@ -1,0 +1,80 @@
+Punch,پنچ کریں
+Loading…,لوڈ ہو رہا ہے…
+Phone punching is not switched on. Ask HR.,فون سے پنچ ابھی فعال نہیں ہے۔ HR سے پوچھیں۔
+Set up this phone to punch.,پنچ کرنے کے لیے اس فون کو سیٹ اپ کریں۔
+I have read this and agree.,میں نے یہ پڑھ لیا ہے اور متفق ہوں۔
+"Name this phone (for example, My iPhone)",اس فون کا نام رکھیں (مثلاً، میرا آئی فون)
+Create passkey,پاس کی بنائیں
+"Allow location when asked. You will confirm with your face, fingerprint or PIN.",پوچھنے پر لوکیشن کی اجازت دیں۔ آپ چہرے، فنگر پرنٹ یا پن سے تصدیق کریں گے۔
+Open a door,دروازہ کھولیں
+My recent punches,میرے حالیہ پنچ
+Add this phone to my account,اس فون کو میرے اکاؤنٹ میں شامل کریں
+"GPS not working? Tell HR why. You will still confirm with your face, fingerprint or PIN, and HR will decide.",GPS کام نہیں کر رہا؟ HR کو وجہ بتائیں۔ آپ پھر بھی چہرے، فنگر پرنٹ یا پن سے تصدیق کریں گے، اور HR فیصلہ کرے گا۔
+"Why is GPS not working? (for example, I am in the basement store)",GPS کیوں کام نہیں کر رہا؟ (مثلاً، میں تہہ خانے کے اسٹور میں ہوں)
+Send request,درخواست بھیجیں
+Back,واپس
+Location not working? Send a request to HR,لوکیشن کام نہیں کر رہی؟ HR کو درخواست بھیجیں
+Done,ہو گیا
+Too many tries. Wait a minute and try again.,بہت زیادہ کوششیں۔ ایک منٹ رکیں اور دوبارہ کوشش کریں۔
+"Something went wrong. Try again, or ask HR.",کچھ غلط ہو گیا۔ دوبارہ کوشش کریں، یا HR سے پوچھیں۔
+"Location is blocked. Allow location for this site in your phone settings, then try again.",لوکیشن بلاک ہے۔ اپنے فون کی سیٹنگز میں اس سائٹ کے لیے لوکیشن کی اجازت دیں، پھر کوشش کریں۔
+Could not get your location. Move to an open area and try again.,آپ کی لوکیشن نہیں مل سکی۔ کھلی جگہ پر جائیں اور دوبارہ کوشش کریں۔
+Cannot set up,سیٹ اپ نہیں ہو سکا
+Phone,فون
+Phone ready,فون تیار ہے
+Could not set up,سیٹ اپ نہیں ہو سکا
+Cancelled,منسوخ
+This phone is already set up.,یہ فون پہلے سے سیٹ اپ ہے۔
+Setting up was cancelled or failed. Try again.,سیٹ اپ منسوخ ہو گیا یا ناکام رہا۔ دوبارہ کوشش کریں۔
+Getting ready. Tap again.,تیار ہو رہا ہے۔ دوبارہ ٹیپ کریں۔
+No location,لوکیشن نہیں ملی
+"Welcome, {0}",خوش آمدید، {0}
+Sent for review,جائزے کے لیے بھیجا گیا
+Not recorded,درج نہیں ہوا
+Cancelled. Tap Punch to try again.,منسوخ۔ دوبارہ کوشش کے لیے پنچ دبائیں۔
+Request sent,درخواست بھیج دی گئی
+Accepted,منظور
+Pending Review,جائزہ زیرِ التوا
+Rejected,مسترد
+Opened,کھل گیا
+Refused,انکار
+Nothing yet.,ابھی کچھ نہیں۔
+Recent punches,حالیہ پنچ
+Recent door unlocks,حال ہی میں کھلے دروازے
+no GPS,بغیر GPS
+Door open,دروازہ کھل گیا
+Door not opened,دروازہ نہیں کھلا
+Cancelled. Tap Open a door to try again.,منسوخ۔ دوبارہ کوشش کے لیے دروازہ کھولیں دبائیں۔
+Not supported,تعاون یافتہ نہیں
+This needs a secure (https) page and a phone browser with passkeys. Update your browser and try again.,اس کے لیے محفوظ (https) صفحہ اور پاس کی والا فون براؤزر درکار ہے۔ اپنا براؤزر اپ ڈیٹ کریں اور دوبارہ کوشش کریں۔
+Add this phone to your account.,اس فون کو اپنے اکاؤنٹ میں شامل کریں۔
+Phone punching is not switched on.,فون سے پنچ فعال نہیں ہے۔
+This phone is ready. You can now punch.,یہ فون تیار ہے۔ اب آپ پنچ کر سکتے ہیں۔
+Your login is not linked to an active employee.,آپ کا لاگ اِن کسی فعال ملازم سے منسلک نہیں ہے۔
+Opening doors from a phone is not switched on.,فون سے دروازے کھولنا فعال نہیں ہے۔
+We could not read your location. Allow location access and try again.,ہم آپ کی لوکیشن نہیں پڑھ سکے۔ لوکیشن کی اجازت دیں اور دوبارہ کوشش کریں۔
+Your phone's clock is wrong. Set it to automatic and try again.,آپ کے فون کی گھڑی غلط ہے۔ اسے خودکار پر سیٹ کریں اور دوبارہ کوشش کریں۔
+You are not close enough to a door that opens from a phone.,آپ فون سے کھلنے والے کسی دروازے کے اتنے قریب نہیں ہیں۔
+Your location is too imprecise (about {0} m). Move closer to the door and try again.,آپ کی لوکیشن کافی درست نہیں ہے (تقریباً {0} میٹر)۔ دروازے کے قریب جائیں اور دوبارہ کوشش کریں۔
+You are not allowed to open {0} right now. Ask HR.,آپ کو ابھی {0} کھولنے کی اجازت نہیں ہے۔ HR سے پوچھیں۔
+"{0} did not respond. Try again, or use the reader.",{0} نے جواب نہیں دیا۔ دوبارہ کوشش کریں، یا ریڈر استعمال کریں۔
+{0} unlocked.,{0} کھل گیا۔
+This link is not valid or has expired. Ask HR for a new one.,یہ لنک درست نہیں ہے یا ختم ہو گیا ہے۔ HR سے نیا لنک مانگیں۔
+This employee is not active.,یہ ملازم فعال نہیں ہے۔
+Please read and accept the notice first.,براہِ کرم پہلے نوٹس پڑھیں اور قبول کریں۔
+This phone is already enrolled.,یہ فون پہلے سے رجسٹر ہے۔
+"We could not verify this phone. Try again, or ask HR.",ہم اس فون کی تصدیق نہیں کر سکے۔ دوبارہ کوشش کریں، یا HR سے پوچھیں۔
+Too many attempts. Wait a minute and try again.,بہت زیادہ کوششیں۔ ایک منٹ رکیں اور دوبارہ کوشش کریں۔
+Phone punching is not available for you. Ask HR.,فون سے پنچ آپ کے لیے دستیاب نہیں ہے۔ HR سے پوچھیں۔
+You are not set up to punch at any site. Ask HR.,آپ کسی بھی سائٹ پر پنچ کرنے کے لیے سیٹ اپ نہیں ہیں۔ HR سے پوچھیں۔
+Your location is too imprecise (about {0} m). Move to an open area and try again.,آپ کی لوکیشن کافی درست نہیں ہے (تقریباً {0} میٹر)۔ کھلی جگہ پر جائیں اور دوبارہ کوشش کریں۔
+"You are about {0} m from {1}, outside the allowed area.",آپ {1} سے تقریباً {0} میٹر دور ہیں، اجازت شدہ علاقے سے باہر۔
+This punch needs a quick check.,اس پنچ کی فوری جانچ ضروری ہے۔
+Sent to HR for review. {0},جائزے کے لیے HR کو بھیجا گیا۔ {0}
+Your punch was saved but the attendance entry could not be created. HR has been told.,آپ کا پنچ محفوظ ہو گیا لیکن حاضری کا اندراج نہیں بن سکا۔ HR کو مطلع کر دیا گیا ہے۔
+"You already punched a moment ago, so this one was not counted again.",آپ نے ابھی پنچ کیا تھا، اس لیے اسے دوبارہ شمار نہیں کیا گیا۔
+Punch recorded.,پنچ درج ہو گیا۔
+Punch requests without GPS are not allowed. Ask HR.,بغیر GPS کے پنچ کی درخواست کی اجازت نہیں ہے۔ HR سے پوچھیں۔
+Please say briefly why GPS did not work.,براہِ کرم مختصراً بتائیں کہ GPS کیوں کام نہیں کر سکا۔
+You have sent the most requests allowed today. Ask HR.,آپ آج کے لیے اجازت شدہ زیادہ سے زیادہ درخواستیں بھیج چکے ہیں۔ HR سے پوچھیں۔
+Sent to HR for review. Your request was saved.,جائزے کے لیے HR کو بھیجا گیا۔ آپ کی درخواست محفوظ ہو گئی۔

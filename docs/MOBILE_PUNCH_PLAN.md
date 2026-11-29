@@ -286,3 +286,30 @@ relay, was also run over HTTP against the dev server.
 - **Bug found and fixed:** a Single that has never been saved has no stored row, so Frappe ignores field
   defaults and reads 0. That would have meant no 5-minute punch debounce, **GPS purge never running**, and
   alerts off on a fresh site. Every setting now reads through `config.get_setting(field, default)`.
+
+## 16. More improvements (2026-11-29)
+
+Built on the dev bench with the tests in `tests/mobile_checks.py` (60 site checks, 99 tests in all).
+
+- **My recent punches** on `/punch`: the employee confirms with the passkey (its own single-use challenge,
+  purpose "history") and sees their last 10 punches and 5 phone door unlocks with status and HR's note.
+  No coordinates are returned.
+- **Request a punch when GPS fails**: passkey plus a typed reason; saved as Pending Review with flag
+  `no_gps`, no coordinates, no site. Approval creates the checkin as usual. Settings: allow on/off and
+  most requests per employee per day (3). A request is never used as the "last known position".
+- **Shared-phone check**: a different employee punching from the same connection, same browser and the
+  very same coordinates (to about 0.1 m) within 15 minutes gets flag `shared_phone`, which sends the
+  punch to review (blocking flag).
+- **Lost phone and doors**: Employee > Biometric Access > **Revoke All Phones** (with a comment on the
+  employee) and **Phone Door Unlocks** (Door Access Log filtered to the employee). A daily note to HR
+  lists phone unlocks in the quiet hours (22:00 to 05:00 by default) or three or more refused tries.
+- **Languages**: `/punch` and every phone-facing message in English, Arabic, Hindi and Urdu, right to left
+  for Arabic and Urdu. The phone picks with `?lang=`; the choice is remembered. Text uses Frappe's own
+  translation: `translations/{ar,hi,ur}.csv` in the app (read by `_()`), and a record in the desk's
+  **Translation** list overrides any line, including the consent notice, with no deploy. The stored
+  consent version carries the language (for example `2026-11-v1/ar`). A test fails if a phone-facing
+  string has no translation in any language. **All translations are drafts for a native speaker and counsel.**
+- **Rollout pack**: `PHONE_PUNCH_ROLLOUT.md` (HR set-up, employee messages in four languages, what each
+  message means, pilot checklist).
+- **Not built**: per-language HR-facing alerts (they stay English), translations of the desk forms
+  (Frappe's own Employee and Attendance screens already follow each user's language).

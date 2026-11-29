@@ -15,3 +15,9 @@ button.big:disabled { opacity: .5; }
 .result.review .head { color: var(--orange-600, #db7706); }
 .result.bad .head { color: var(--red-600, #e03636); }
 [hidden] { display: none !important; }
+.punch-bar .punch-lang { margin-inline-start: auto; width: auto; height: 32px; padding: 0 8px; font-size: .85rem; }
+.punch-sub { font-size: 1rem; font-weight: 600; margin: 1rem 0 .4rem; }
+.hist-row { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--border-color, #ebeef0); font-size: .9rem; }
+.hist-accepted, .hist-granted { color: var(--green-600, #278f5e); }
+.hist-pending-review { color: var(--orange-600, #db7706); }
+.hist-rejected, .hist-denied { color: var(--red-600, #e03636); }

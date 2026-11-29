@@ -13,6 +13,7 @@
   "server_time",
   "client_time",
   "flags_text",
+  "request_reason",
   "employee_checkin",
   "section_geo",
   "latitude",
@@ -201,6 +202,13 @@
    "fieldtype": "Small Text",
    "label": "Review Note",
    "read_only": 1
+  },
+  {
+   "fieldname": "request_reason",
+   "fieldtype": "Small Text",
+   "label": "Employee's Reason (no GPS)",
+   "read_only": 1,
+   "depends_on": "eval:doc.request_reason"
   }
  ],
  "index_web_pages_for_search": 0,

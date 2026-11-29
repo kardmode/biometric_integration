@@ -8,6 +8,7 @@ import hashlib
 import secrets
 
 import frappe
+from frappe import _
 from frappe.utils import add_to_date, get_datetime, now_datetime
 
 from biometric_integration.biometric_integration.mobile import config
@@ -49,14 +50,14 @@ def get_valid_link(token):
         as_dict=True,
     )
     if not row or row.used_on or get_datetime(row.expires_on) < now_datetime():
-        raise config.MobilePunchError("This link is not valid or has expired. Ask HR for a new one.")
+        raise config.MobilePunchError(_("This link is not valid or has expired. Ask HR for a new one."))
     return row
 
 
 def _active_employee(employee):
     row = frappe.db.get_value("Employee", employee, ["name", "employee_name", "status"], as_dict=True)
     if not row or row.status != "Active":
-        raise config.MobilePunchError("This employee is not active.")
+        raise config.MobilePunchError(_("This employee is not active."))
     return row
 
 
@@ -92,7 +93,7 @@ def start(employee, purpose, link_name=None):
     return {
         "options": options,
         "employee_name": emp.employee_name,
-        "consent": {"version": config.CONSENT_VERSION, "text": config.CONSENT_TEXT},
+        "consent": {"version": config.consent_version(), "text": config.consent_text()},
     }
 
 
@@ -101,7 +102,7 @@ def finish(credential, purpose, employee=None, link_name=None, device_label=None
     from biometric_integration.biometric_integration.mobile import engine
 
     if not consent:
-        raise config.MobilePunchError("Please read and accept the notice first.")
+        raise config.MobilePunchError(_("Please read and accept the notice first."))
     try:
         challenge = engine.challenge_from_client_data(credential)
     except engine.EngineError:
@@ -123,7 +124,7 @@ def finish(credential, purpose, employee=None, link_name=None, device_label=None
         raise config.MobilePunchError(config.GENERIC_FAILURE)
 
     if frappe.db.exists("Employee Passkey", {"credential_id": stored["credential_id"]}):
-        raise config.MobilePunchError("This phone is already enrolled.")
+        raise config.MobilePunchError(_("This phone is already enrolled."))
 
     if link_name:
         # single use, even if two requests race
@@ -141,7 +142,7 @@ def finish(credential, purpose, employee=None, link_name=None, device_label=None
             "device_label": (device_label or "Phone")[:60],
             "enabled": 1,
             "user_handle": payload["user_handle"],
-            "consent_version": config.CONSENT_VERSION,
+            "consent_version": config.consent_version(),
             "consent_acknowledged_on": now_datetime(),
             **stored,
         }

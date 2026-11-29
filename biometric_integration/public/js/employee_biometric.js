@@ -154,5 +154,21 @@ frappe.ui.form.on('Employee', {
         frm.add_custom_button(__('Phone Passkeys'), function() {
             frappe.set_route('List', 'Employee Passkey', { employee: frm.doc.name });
         }, __('Biometric Access'));
+        frm.add_custom_button(__('Revoke All Phones'), function() {
+            frappe.confirm(__('Disable every phone passkey of {0}? They will need a new enrolment link to punch again. Use this for a lost or stolen phone.', [frm.doc.employee_name]), function() {
+                frappe.call({
+                    method: 'biometric_integration.biometric_integration.mobile.api.revoke_all_phones',
+                    args: { employee: frm.doc.name },
+                    freeze: true,
+                    callback: function(r) {
+                        if (r.message) frappe.show_alert({ message: __('{0} phone(s) revoked.', [r.message.revoked]), indicator: 'green' });
+                        frm.reload_doc();
+                    }
+                });
+            });
+        }, __('Biometric Access'));
+        frm.add_custom_button(__('Phone Door Unlocks'), function() {
+            frappe.set_route('List', 'Door Access Log', { employee: frm.doc.name, access_method: 'Mobile Passkey' });
+        }, __('Biometric Access'));
     }
 });

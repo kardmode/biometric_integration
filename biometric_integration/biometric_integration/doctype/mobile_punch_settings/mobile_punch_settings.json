@@ -15,7 +15,14 @@
   "alerts_section",
   "notify_hr_on_review",
   "notify_employee_on_decision",
-  "email_employee_on_decision"
+  "email_employee_on_decision",
+  "no_gps_section",
+  "allow_no_gps_requests",
+  "max_no_gps_requests_per_day",
+  "door_digest_section",
+  "door_digest_enabled",
+  "door_quiet_from",
+  "door_quiet_to"
  ],
  "fields": [
   {
@@ -86,6 +93,48 @@
    "default": "0",
    "label": "Email Employee the Decision",
    "description": "Uses the employee's preferred, company or personal email."
+  },
+  {
+   "fieldname": "no_gps_section",
+   "fieldtype": "Section Break",
+   "label": "When GPS Does Not Work"
+  },
+  {
+   "fieldname": "allow_no_gps_requests",
+   "fieldtype": "Check",
+   "default": "1",
+   "label": "Allow Punch Requests Without GPS",
+   "description": "The employee still confirms with their passkey and gives a reason; the request goes to Pending Review."
+  },
+  {
+   "fieldname": "max_no_gps_requests_per_day",
+   "fieldtype": "Int",
+   "default": "3",
+   "label": "Most Requests per Employee per Day"
+  },
+  {
+   "fieldname": "door_digest_section",
+   "fieldtype": "Section Break",
+   "label": "Door Unlock Digest"
+  },
+  {
+   "fieldname": "door_digest_enabled",
+   "fieldtype": "Check",
+   "default": "1",
+   "label": "Daily Note to HR About Odd-Hours Unlocks",
+   "description": "Sent each morning when a phone unlock happened during the quiet hours, or phone unlocks were refused several times."
+  },
+  {
+   "fieldname": "door_quiet_from",
+   "fieldtype": "Time",
+   "default": "22:00:00",
+   "label": "Quiet Hours From"
+  },
+  {
+   "fieldname": "door_quiet_to",
+   "fieldtype": "Time",
+   "default": "05:00:00",
+   "label": "Quiet Hours To"
   }
  ],
  "index_web_pages_for_search": 0,

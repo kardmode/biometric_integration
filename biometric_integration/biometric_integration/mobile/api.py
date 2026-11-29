@@ -10,7 +10,7 @@ import frappe
 from frappe import _
 from frappe.rate_limiter import rate_limit
 
-from biometric_integration.biometric_integration.mobile import config, door, enrol, punch, review
+from biometric_integration.biometric_integration.mobile import config, door, enrol, maintenance, punch, review
 
 
 def _credential(value):
@@ -20,23 +20,34 @@ def _credential(value):
     return credential
 
 
+def _use_language():
+    """Answer in the language the phone asked for, when we have it."""
+    lang = (frappe.form_dict.get("lang") or "").strip().lower()
+    if lang in config.LANGUAGES:
+        frappe.local.lang = lang
+    return lang if lang in config.LANGUAGES else "en"
+
+
 def _guarded(func, *args, **kwargs):
     """Run a flow, turning a refusal into a plain ``{"ok": False, "message"}`` reply."""
+    _use_language()
     if not config.is_enabled():
         return {"ok": False, "message": _("Phone punching is not switched on.")}
     try:
         return func(*args, **kwargs)
     except config.MobilePunchError as exc:
-        return {"ok": False, "message": str(exc)}
+        return {"ok": False, "message": _(str(exc))}
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET", "POST"])
 def status():
     """What the /punch page needs before it shows anything."""
+    lang = _use_language()
     return {
         "enabled": config.is_enabled(),
         "doors": door.is_enabled(),
-        "consent": {"version": config.CONSENT_VERSION, "text": config.CONSENT_TEXT},
+        "no_gps_requests": bool(config.get_setting("allow_no_gps_requests", 1)),
+        "consent": {"version": config.consent_version(lang), "text": config.consent_text(lang)},
     }
 
 
@@ -55,7 +66,7 @@ def enrol_start(token):
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 @rate_limit(key="mobile_enrol", limit=30, seconds=600)
-def enrol_finish(token, credential, device_label=None, consent=0):
+def enrol_finish(token, credential, device_label=None, consent=0, lang=None):
     def run():
         link = enrol.get_valid_link(token)
         enrol.finish(
@@ -77,7 +88,7 @@ def enrol_finish(token, credential, device_label=None, consent=0):
 def _session_employee():
     employee = enrol.employee_for_session_user()
     if not employee:
-        raise config.MobilePunchError("Your login is not linked to an active employee.")
+        raise config.MobilePunchError(_("Your login is not linked to an active employee."))
     return employee
 
 
@@ -127,6 +138,33 @@ def punch_submit(credential, latitude, longitude, accuracy, client_time=None):
     )
 
 
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+@rate_limit(key="mobile_history_options", limit=60, seconds=60)
+def history_options():
+    return _guarded(lambda: {"ok": True, "options": punch.issue_options(purpose="history")})
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+@rate_limit(key="mobile_history", limit=60, seconds=60)
+def my_history(credential):
+    return _guarded(lambda: punch.recent_history(_credential(credential)))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+@rate_limit(key="mobile_punch_request", limit=30, seconds=60)
+def punch_request(credential, reason, client_time=None):
+    request = getattr(frappe.local, "request", None)
+    return _guarded(
+        lambda: punch.request_without_gps(
+            _credential(credential),
+            reason,
+            client_time=client_time,
+            ip=getattr(frappe.local, "request_ip", None),
+            user_agent=request.headers.get("User-Agent") if request else None,
+        )
+    )
+
+
 # ---- Phone door unlock ---------------------------------------------------------------------
 
 
@@ -158,6 +196,14 @@ def door_unlock(credential, latitude, longitude, accuracy, client_time=None):
 def issue_enrolment_link(employee):
     frappe.only_for(review.REVIEW_ROLES)
     return enrol.issue_link(employee)
+
+
+@frappe.whitelist(methods=["POST"])
+def revoke_all_phones(employee):
+    frappe.only_for(review.REVIEW_ROLES)
+    count = maintenance.revoke_all(employee)
+    frappe.get_doc("Employee", employee).add_comment("Info", _("All phones revoked ({0} passkey(s)).").format(count))
+    return {"revoked": count}
 
 
 @frappe.whitelist(methods=["POST"])

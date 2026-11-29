@@ -4,6 +4,7 @@
 """Punching from a phone: verify the passkey, check the fence, record the attempt, create the checkin."""
 
 import frappe
+from frappe import _
 from frappe.utils import add_to_date, get_datetime, now_datetime
 
 from biometric_integration.biometric_integration.checkin_utils import record_checkin
@@ -48,6 +49,7 @@ def _last_fix(employee, within_hours=24):
             "employee": employee,
             "status": ["!=", "Rejected"],
             "coordinates_purged": 0,
+            "accuracy": [">", 0],
             "latitude": ["is", "set"],
             "server_time": [">=", since],
         },
@@ -71,7 +73,7 @@ def _throttle(passkey_name):
     if count == 1:
         cache.expire(key, 60)
     if count > MAX_ATTEMPTS_PER_MINUTE:
-        raise config.MobilePunchError("Too many attempts. Wait a minute and try again.")
+        raise config.MobilePunchError(_("Too many attempts. Wait a minute and try again."))
 
 
 def _verify_assertion(credential, purpose="punch"):
@@ -112,7 +114,7 @@ def _verify_assertion(credential, purpose="punch"):
 def _check_employee(employee):
     row = frappe.db.get_value("Employee", employee, ["status", "employee_name", "custom_mobile_punch_allowed"], as_dict=True)
     if not row or row.status != "Active" or not row.custom_mobile_punch_allowed:
-        raise config.MobilePunchError("Phone punching is not available for you. Ask HR.")
+        raise config.MobilePunchError(_("Phone punching is not available for you. Ask HR."))
     return row
 
 
@@ -122,11 +124,11 @@ def submit(credential, latitude, longitude, accuracy, client_time=None, ip=None,
     refusal that is not worth a record (could not verify the passkey).
     """
     if not config.is_enabled():
-        raise config.MobilePunchError("Phone punching is not switched on.")
+        raise config.MobilePunchError(_("Phone punching is not switched on."))
     try:
         lat, lng, acc = geo.parse_coordinates(latitude, longitude, accuracy)
     except ValueError:
-        raise config.MobilePunchError("We could not read your location. Allow location access and try again.")
+        raise config.MobilePunchError(_("We could not read your location. Allow location access and try again."))
 
     passkey, new_count, regressed = _verify_assertion(credential)
     employee = passkey.employee
@@ -144,6 +146,7 @@ def submit(credential, latitude, longitude, accuracy, client_time=None, ip=None,
         travel_speed_kmh=geo.speed_kmh(prev, (lat, lng, now)),
         max_speed_kmh=int(config.get_setting("max_speed_kmh", 150)) or 150,
         sign_count_regressed=regressed,
+        shared_phone=_same_phone_as_another_employee(employee, lat, lng, ip, user_agent),
     )
 
     record = {
@@ -166,7 +169,7 @@ def submit(credential, latitude, longitude, accuracy, client_time=None, ip=None,
     frappe.db.set_value("Employee Passkey", passkey.name, updates, update_modified=False)
 
     if not site:
-        return _save(record, "Rejected", flags + ["no_site"], "You are not set up to punch at any site. Ask HR.")
+        return _save(record, "Rejected", flags + ["no_site"], _("You are not set up to punch at any site. Ask HR."))
     record.update(site=site.name, distance_m=round(distance, 1), within_fence=1 if distance <= site.radius_m else 0)
 
     if acc > site.max_accuracy_m:
@@ -174,23 +177,151 @@ def submit(credential, latitude, longitude, accuracy, client_time=None, ip=None,
             record,
             "Rejected",
             flags + ["low_accuracy"],
-            f"Your location is too imprecise (about {round(acc)} m). Move to an open area and try again.",
+            _("Your location is too imprecise (about {0} m). Move to an open area and try again.").format(round(acc)),
         )
 
     status = geo.decide_status(bool(record["within_fence"]), site.out_of_fence_action, flags)
     if status == "Rejected":
         return _save(
-            record, status, flags, f"You are about {round(distance)} m from {site.name}, outside the allowed area."
+            record,
+            status,
+            flags,
+            _("You are about {0} m from {1}, outside the allowed area.").format(round(distance), site.name),
         )
     if status == "Pending Review":
         reason = (
-            f"You are about {round(distance)} m from {site.name}, outside the allowed area."
+            _("You are about {0} m from {1}, outside the allowed area.").format(round(distance), site.name)
             if not record["within_fence"]
-            else "This punch needs a quick check."
+            else _("This punch needs a quick check.")
         )
-        return _save(record, status, flags, f"Sent to HR for review. {reason}")
+        return _save(record, status, flags, _("Sent to HR for review. {0}").format(reason))
 
     return _save(record, status, flags, None, emp=emp)
+
+
+def _same_phone_as_another_employee(employee, lat, lng, ip, user_agent, minutes=15):
+    """
+    True when a different employee punched within the last few minutes from the same connection, the same
+    browser and the very same coordinates (to about 0.1 m). Two phones never report that, so it means one
+    phone is being used for two people. Skipped when there is nothing to compare.
+    """
+    if not ip or not user_agent:
+        return False
+    since = add_to_date(now_datetime(), minutes=-minutes)
+    return bool(
+        frappe.db.sql(
+            """
+            SELECT name FROM `tabMobile Punch`
+            WHERE employee != %s AND server_time >= %s AND coordinates_purged = 0 AND accuracy > 0
+              AND ip_address = %s AND user_agent = %s
+              AND ROUND(latitude, 6) = ROUND(%s, 6) AND ROUND(longitude, 6) = ROUND(%s, 6)
+            LIMIT 1
+            """,
+            (employee, since, ip[:140], user_agent[:500], lat, lng),
+        )
+    )
+
+
+def recent_history(credential):
+    """What the employee did lately: their last punches and phone door unlocks. No coordinates."""
+    passkey, new_count, regressed = _verify_assertion(credential, purpose="history")
+    if regressed:
+        raise config.MobilePunchError(config.GENERIC_FAILURE)
+    frappe.db.set_value(
+        "Employee Passkey",
+        passkey.name,
+        {"last_used": now_datetime(), "sign_count": max(new_count, passkey.sign_count or 0)},
+        update_modified=False,
+    )
+    status = frappe.db.get_value("Employee", passkey.employee, ["status", "employee_name"], as_dict=True)
+    if not status or status.status != "Active":
+        raise config.MobilePunchError(_("Phone punching is not available for you. Ask HR."))
+    punches = frappe.get_all(
+        "Mobile Punch",
+        filters={"employee": passkey.employee},
+        fields=["server_time", "status", "site", "distance_m", "review_note", "request_reason"],
+        order_by="server_time desc",
+        limit=10,
+    )
+    doors = frappe.db.sql(
+        """
+        SELECT l.timestamp, l.status, IFNULL(NULLIF(d.phone_unlock_label, ''), l.device) AS door
+        FROM `tabDoor Access Log` l LEFT JOIN `tabBiometric Device` d ON d.name = l.device
+        WHERE l.employee = %s AND l.access_method = 'Mobile Passkey'
+        ORDER BY l.timestamp DESC LIMIT 5
+        """,
+        passkey.employee,
+        as_dict=True,
+    )
+    return {
+        "ok": True,
+        "employee_name": status.employee_name,
+        "punches": [
+            {
+                "time": str(p.server_time),
+                "status": p.status,
+                "site": p.site,
+                "distance_m": p.distance_m,
+                "note": p.review_note,
+                "no_gps": bool(p.request_reason),
+            }
+            for p in punches
+        ],
+        "doors": [{"time": str(d.timestamp), "status": d.status, "door": d.door} for d in doors],
+    }
+
+
+def request_without_gps(credential, reason, client_time=None, ip=None, user_agent=None):
+    """
+    GPS is not working: the employee still proves the phone with the passkey and says why. The request is
+    saved as Pending Review for HR; nothing is accepted automatically.
+    """
+    if not config.is_enabled():
+        raise config.MobilePunchError(_("Phone punching is not switched on."))
+    if not config.get_setting("allow_no_gps_requests", 1):
+        raise config.MobilePunchError(_("Punch requests without GPS are not allowed. Ask HR."))
+    reason = (reason or "").strip()
+    if len(reason) < 5:
+        raise config.MobilePunchError(_("Please say briefly why GPS did not work."))
+
+    passkey, new_count, regressed = _verify_assertion(credential, purpose="punch")
+    employee = passkey.employee
+    _check_employee(employee)
+    now = now_datetime()
+    updates = {"last_used": now, "sign_count": max(new_count, passkey.sign_count or 0)}
+    if regressed:
+        updates["flagged"] = 1
+    frappe.db.set_value("Employee Passkey", passkey.name, updates, update_modified=False)
+
+    limit = int(config.get_setting("max_no_gps_requests_per_day", 3))
+    today = frappe.utils.getdate(now)
+    used = frappe.db.count(
+        "Mobile Punch",
+        {"employee": employee, "flags_text": ["like", "%no_gps%"], "server_time": [">=", today]},
+    )
+    if used >= limit:
+        raise config.MobilePunchError(_("You have sent the most requests allowed today. Ask HR."))
+
+    flags = ["no_gps"]
+    if not passkey.last_used:
+        flags.append("new_device")
+    if regressed:
+        flags.append("sign_count_regression")
+    record = {
+        "doctype": "Mobile Punch",
+        "employee": employee,
+        "server_time": now,
+        "client_time": _client_time(client_time),
+        "latitude": 0,
+        "longitude": 0,
+        "accuracy": 0,
+        "within_fence": 0,
+        "request_reason": reason[:500],
+        "passkey": passkey.name,
+        "ip_address": (ip or "")[:140],
+        "user_agent": (user_agent or "")[:500],
+    }
+    return _save(record, "Pending Review", flags, _("Sent to HR for review. Your request was saved."))
 
 
 def _client_time(value):
@@ -250,11 +381,11 @@ def create_checkin(doc):
         frappe.db.set_value("Mobile Punch", doc.name, "employee_checkin", result["name"], update_modified=False)
     duplicate = result["status"] == "duplicate"
     if result["status"] not in ("created", "duplicate"):
-        message = "Your punch was saved but the attendance entry could not be created. HR has been told."
+        message = _("Your punch was saved but the attendance entry could not be created. HR has been told.")
         frappe.log_error(title="Mobile punch checkin failed", message=f"{doc.name}: {result}")
     elif duplicate:
-        message = "You already punched a moment ago, so this one was not counted again."
+        message = _("You already punched a moment ago, so this one was not counted again.")
     else:
-        message = "Punch recorded."
+        message = _("Punch recorded.")
     return {"message": message, "duplicate": duplicate, "result": result}
 

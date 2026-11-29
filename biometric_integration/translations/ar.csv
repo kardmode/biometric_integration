@@ -1,0 +1,80 @@
+Punch,تسجيل الحضور
+Loading…,جارٍ التحميل…
+Phone punching is not switched on. Ask HR.,تسجيل الحضور بالهاتف غير مفعّل. اسأل الموارد البشرية.
+Set up this phone to punch.,قم بإعداد هذا الهاتف لتسجيل الحضور.
+I have read this and agree.,لقد قرأت هذا وأوافق.
+"Name this phone (for example, My iPhone)",سمِّ هذا الهاتف (مثلًا: هاتفي)
+Create passkey,إنشاء مفتاح مرور
+"Allow location when asked. You will confirm with your face, fingerprint or PIN.",اسمح بالوصول إلى الموقع عند الطلب. ستؤكد بوجهك أو بصمة إصبعك أو الرمز السري.
+Open a door,افتح باب
+My recent punches,آخر عمليات التسجيل
+Add this phone to my account,أضف هذا الهاتف إلى حسابي
+"GPS not working? Tell HR why. You will still confirm with your face, fingerprint or PIN, and HR will decide.",الموقع لا يعمل؟ أخبر الموارد البشرية بالسبب. ستؤكد بوجهك أو بصمة إصبعك أو الرمز السري، وستقرر الموارد البشرية.
+"Why is GPS not working? (for example, I am in the basement store)",لماذا لا يعمل الموقع؟ (مثلًا: أنا في مخزن البدروم)
+Send request,إرسال الطلب
+Back,رجوع
+Location not working? Send a request to HR,الموقع لا يعمل؟ أرسل طلبًا إلى الموارد البشرية
+Done,تم
+Too many tries. Wait a minute and try again.,محاولات كثيرة. انتظر دقيقة ثم حاول مجددًا.
+"Something went wrong. Try again, or ask HR.",حدث خطأ. حاول مجددًا أو اسأل الموارد البشرية.
+"Location is blocked. Allow location for this site in your phone settings, then try again.",الموقع محظور. اسمح بالموقع لهذا الموقع في إعدادات هاتفك ثم حاول مجددًا.
+Could not get your location. Move to an open area and try again.,تعذّر تحديد موقعك. انتقل إلى مكان مفتوح وحاول مجددًا.
+Cannot set up,تعذّر الإعداد
+Phone,الهاتف
+Phone ready,الهاتف جاهز
+Could not set up,تعذّر الإعداد
+Cancelled,أُلغي
+This phone is already set up.,هذا الهاتف مُعَدّ بالفعل.
+Setting up was cancelled or failed. Try again.,أُلغي الإعداد أو فشل. حاول مجددًا.
+Getting ready. Tap again.,جارٍ التجهيز. اضغط مرة أخرى.
+No location,لا يوجد موقع
+"Welcome, {0}",مرحبًا، {0}
+Sent for review,أُرسل للمراجعة
+Not recorded,لم يُسجَّل
+Cancelled. Tap Punch to try again.,أُلغي. اضغط تسجيل الحضور للمحاولة مجددًا.
+Request sent,أُرسل الطلب
+Accepted,مقبول
+Pending Review,بانتظار المراجعة
+Rejected,مرفوض
+Opened,فُتح
+Refused,رُفض
+Nothing yet.,لا شيء بعد.
+Recent punches,آخر عمليات التسجيل
+Recent door unlocks,آخر عمليات فتح الأبواب
+no GPS,بدون موقع
+Door open,الباب مفتوح
+Door not opened,لم يُفتح الباب
+Cancelled. Tap Open a door to try again.,أُلغي. اضغط افتح باب للمحاولة مجددًا.
+Not supported,غير مدعوم
+This needs a secure (https) page and a phone browser with passkeys. Update your browser and try again.,يتطلب هذا صفحة آمنة (https) ومتصفح هاتف يدعم مفاتيح المرور. حدّث متصفحك وحاول مجددًا.
+Add this phone to your account.,أضف هذا الهاتف إلى حسابك.
+Phone punching is not switched on.,تسجيل الحضور بالهاتف غير مفعّل.
+This phone is ready. You can now punch.,الهاتف جاهز. يمكنك الآن تسجيل الحضور.
+Your login is not linked to an active employee.,حسابك غير مرتبط بموظف نشط.
+Opening doors from a phone is not switched on.,فتح الأبواب من الهاتف غير مفعّل.
+We could not read your location. Allow location access and try again.,تعذّرت قراءة موقعك. اسمح بالوصول إلى الموقع وحاول مجددًا.
+Your phone's clock is wrong. Set it to automatic and try again.,ساعة هاتفك غير صحيحة. اضبطها على تلقائي وحاول مجددًا.
+You are not close enough to a door that opens from a phone.,أنت لست قريبًا بما يكفي من باب يُفتح من الهاتف.
+Your location is too imprecise (about {0} m). Move closer to the door and try again.,موقعك غير دقيق (حوالي {0} م). اقترب من الباب وحاول مجددًا.
+You are not allowed to open {0} right now. Ask HR.,غير مسموح لك بفتح {0} الآن. اسأل الموارد البشرية.
+"{0} did not respond. Try again, or use the reader.",{0} لم يستجب. حاول مجددًا أو استخدم القارئ.
+{0} unlocked.,تم فتح {0}.
+This link is not valid or has expired. Ask HR for a new one.,هذا الرابط غير صالح أو انتهت صلاحيته. اطلب رابطًا جديدًا من الموارد البشرية.
+This employee is not active.,هذا الموظف غير نشط.
+Please read and accept the notice first.,يرجى قراءة الإشعار وقبوله أولًا.
+This phone is already enrolled.,هذا الهاتف مسجّل بالفعل.
+"We could not verify this phone. Try again, or ask HR.",تعذّر التحقق من هذا الهاتف. حاول مجددًا أو اسأل الموارد البشرية.
+Too many attempts. Wait a minute and try again.,محاولات كثيرة. انتظر دقيقة ثم حاول مجددًا.
+Phone punching is not available for you. Ask HR.,تسجيل الحضور بالهاتف غير متاح لك. اسأل الموارد البشرية.
+You are not set up to punch at any site. Ask HR.,لم يتم إعدادك لتسجيل الحضور في أي موقع. اسأل الموارد البشرية.
+Your location is too imprecise (about {0} m). Move to an open area and try again.,موقعك غير دقيق (حوالي {0} م). انتقل إلى مكان مفتوح وحاول مجددًا.
+"You are about {0} m from {1}, outside the allowed area.",أنت على بعد حوالي {0} م من {1}، خارج المنطقة المسموح بها.
+This punch needs a quick check.,يحتاج هذا التسجيل إلى مراجعة سريعة.
+Sent to HR for review. {0},أُرسل إلى الموارد البشرية للمراجعة. {0}
+Your punch was saved but the attendance entry could not be created. HR has been told.,تم حفظ تسجيلك لكن تعذّر إنشاء قيد الحضور. تم إبلاغ الموارد البشرية.
+"You already punched a moment ago, so this one was not counted again.",لقد سجّلت حضورك للتو، لذلك لم يُحتسب هذا مرة أخرى.
+Punch recorded.,تم تسجيل الحضور.
+Punch requests without GPS are not allowed. Ask HR.,طلبات التسجيل بدون موقع غير مسموحة. اسأل الموارد البشرية.
+Please say briefly why GPS did not work.,يرجى ذكر سبب عدم عمل الموقع باختصار.
+You have sent the most requests allowed today. Ask HR.,لقد أرسلت أقصى عدد من الطلبات المسموح به اليوم. اسأل الموارد البشرية.
+Sent to HR for review. Your request was saved.,أُرسل إلى الموارد البشرية للمراجعة. تم حفظ طلبك.

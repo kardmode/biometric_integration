@@ -8,6 +8,31 @@
 	const enrolToken = new URLSearchParams(location.search).get("enrol");
 	const $ = (id) => document.getElementById(id);
 
+	// ---- language --------------------------------------------------------------------------
+	const LANGS = { en: "English", ar: "العربية", hi: "हिन्दी", ur: "اردو" };
+	const RTL = { ar: true, ur: true };
+	// The server has already translated the page text (Frappe _() and the desk's Translation list) into
+	// window.PUNCH_I18N for the language in ?lang=. With no ?lang= we pick one once and reload.
+	const DICT = window.PUNCH_I18N || {};
+	const params = new URLSearchParams(location.search);
+	const lang = LANGS[params.get("lang")] ? params.get("lang") : "en";
+	const t = (text, ...args) => {
+		let out = DICT[text] || text;
+		args.forEach((a, i) => { out = out.split("{" + i + "}").join(a); });
+		return out;
+	};
+	function switchLanguage(code) {
+		try { localStorage.setItem("punch_lang", code); } catch (e) { /* storage blocked */ }
+		const next = new URLSearchParams(location.search);
+		if (code === "en") next.delete("lang"); else next.set("lang", code);
+		const q = next.toString();
+		location.replace(location.pathname + (q ? "?" + q : ""));
+	}
+	function applyLanguage() {
+		document.querySelectorAll("[data-i18n]").forEach((el) => { el.textContent = t(el.dataset.i18n); });
+		document.querySelectorAll("[data-i18n-ph]").forEach((el) => { el.placeholder = t(el.dataset.i18nPh); });
+	}
+
 	// ---- helpers ---------------------------------------------------------------------------
 	const b64uToBuf = (s) => {
 		s = s.replace(/-/g, "+").replace(/_/g, "/");
@@ -23,26 +48,29 @@
 	async function call(method, args) {
 		const headers = { "Content-Type": "application/json", Accept: "application/json" };
 		if (csrf) headers["X-Frappe-CSRF-Token"] = csrf;
-		const res = await fetch(API + method, { method: "POST", headers, body: JSON.stringify(args || {}), credentials: "same-origin" });
+		const payload = Object.assign({ lang: lang }, args || {});
+		const res = await fetch(API + method, { method: "POST", headers, body: JSON.stringify(payload), credentials: "same-origin" });
 		let data = {};
 		try { data = await res.json(); } catch (e) { /* not JSON */ }
-		if (res.status === 429) return { ok: false, message: "Too many tries. Wait a minute and try again." };
-		if (!res.ok || !data.message) return { ok: false, message: "Something went wrong. Try again, or ask HR." };
+		if (res.status === 429) return { ok: false, message: t("Too many tries. Wait a minute and try again.") };
+		if (!res.ok || !data.message) return { ok: false, message: t("Something went wrong. Try again, or ask HR.") };
 		return data.message;
 	}
 
-	const views = ["loading", "off", "enrol", "punch", "result"];
+	const views = ["loading", "off", "enrol", "punch", "request", "history", "result"];
 	function show(name) { views.forEach((v) => ($("view-" + v).hidden = v !== name)); }
-	function showResult(kind, head, text) {
+	function showResult(kind, head, text, offerRequest) {
 		const el = $("result");
 		el.className = "result " + kind;
 		el.innerHTML = "";
 		const h = document.createElement("div"); h.className = "head"; h.textContent = head;
 		const p = document.createElement("div"); p.textContent = text || "";
 		el.append(h, p);
+		$("request-link").hidden = !(offerRequest && noGpsRequests);
 		show("result");
 	}
 	const supported = () => !!(window.PublicKeyCredential && navigator.credentials && window.isSecureContext);
+	let noGpsRequests = false;
 
 	function locate() {
 		return new Promise((resolve, reject) => {
@@ -51,8 +79,38 @@
 		});
 	}
 	function locationMessage(err) {
-		if (err && err.code === 1) return "Location is blocked. Allow location for this site in your phone settings, then try again.";
-		return "Could not get your location. Move to an open area and try again.";
+		if (err && err.code === 1) return t("Location is blocked. Allow location for this site in your phone settings, then try again.");
+		return t("Could not get your location. Move to an open area and try again.");
+	}
+	function assertionPayload(cred) {
+		const r = cred.response;
+		return {
+			id: cred.id, rawId: bufToB64u(cred.rawId), type: cred.type,
+			response: {
+				clientDataJSON: bufToB64u(r.clientDataJSON),
+				authenticatorData: bufToB64u(r.authenticatorData),
+				signature: bufToB64u(r.signature),
+				userHandle: r.userHandle ? bufToB64u(r.userHandle) : null,
+			},
+		};
+	}
+	const requestOptions = (o) => Object.assign({}, o, { challenge: b64uToBuf(o.challenge), allowCredentials: [] });
+
+	// A prefetched, single-use challenge for one kind of ceremony (punch, door, history).
+	function challengeSlot(method, onReady) {
+		const slot = { options: null, at: 0, timer: null };
+		slot.fetch = async function () {
+			const r = await call(method);
+			if (r.ok) { slot.options = r.options; slot.at = Date.now(); if (onReady) onReady(); }
+			else $("hint").textContent = r.message;
+			clearTimeout(slot.timer);
+			slot.timer = setTimeout(slot.fetch, 80000);
+		};
+		slot.take = function () {
+			if (!slot.options || Date.now() - slot.at > 110000) return null;
+			const o = slot.options; slot.options = null; return o;
+		};
+		return slot;
 	}
 
 	// ---- enrolment -------------------------------------------------------------------------
@@ -63,9 +121,10 @@
 		const refresh = async () => {
 			btn.disabled = true;
 			const r = await call(startMethod, finishArgs.start);
-			if (!r.ok) { showResult("bad", "Cannot set up", r.message); return; }
+			if (!r.ok) { showResult("bad", t("Cannot set up"), r.message); return; }
 			enrolOptions = r.options;
 			$("who").textContent = r.employee_name || "";
+			$("consent").textContent = r.consent ? r.consent.text : $("consent").textContent;
 			btn.disabled = false;
 			clearTimeout(enrolTimer);
 			enrolTimer = setTimeout(() => { enrolOptions = null; btn.disabled = true; if (consent.checked) refresh(); }, 100000);
@@ -87,130 +146,169 @@
 					transports: cred.response.getTransports ? cred.response.getTransports() : [],
 				};
 				const payload = { id: cred.id, rawId: bufToB64u(cred.rawId), type: cred.type, response };
-				const r = await call(finishMethod, Object.assign({ credential: JSON.stringify(payload), device_label: $("label").value || "Phone", consent: 1 }, finishArgs.finish));
-				if (r.ok) { showResult("ok", "Phone ready", r.message); history.replaceState(null, "", "/punch"); }
-				else showResult("bad", "Could not set up", r.message);
+				const r = await call(finishMethod, Object.assign({ credential: JSON.stringify(payload), device_label: $("label").value || t("Phone"), consent: 1 }, finishArgs.finish));
+				if (r.ok) { showResult("ok", t("Phone ready"), r.message); history.replaceState(null, "", "/punch"); }
+				else showResult("bad", t("Could not set up"), r.message);
 			}).catch((e) => {
-				showResult("bad", "Cancelled", e && e.name === "InvalidStateError" ? "This phone is already set up." : "Setting up was cancelled or failed. Try again.");
+				showResult("bad", t("Cancelled"), e && e.name === "InvalidStateError" ? t("This phone is already set up.") : t("Setting up was cancelled or failed. Try again."));
 			});
 		});
 		show("enrol");
 	}
 
-	// ---- punching --------------------------------------------------------------------------
-	let punchOptions = null, optionsAt = 0, optionsTimer = null;
-
-	async function prefetchOptions() {
-		const r = await call("punch_options");
-		if (r.ok) { punchOptions = r.options; optionsAt = Date.now(); $("punch-btn").disabled = false; $("hint").textContent = ""; }
-		else $("hint").textContent = r.message;
-		clearTimeout(optionsTimer);
-		optionsTimer = setTimeout(prefetchOptions, 80000);
-	}
-
-	// ---- opening a door --------------------------------------------------------------------
-	let doorOptions = null, doorAt = 0, doorTimer = null;
-
-	async function prefetchDoor() {
-		const r = await call("door_options");
-		if (r.ok) { doorOptions = r.options; doorAt = Date.now(); $("door-btn").disabled = false; }
-		clearTimeout(doorTimer);
-		doorTimer = setTimeout(prefetchDoor, 80000);
-	}
-
-	function wireDoor() {
-		const btn = $("door-btn");
-		btn.hidden = false;
-		btn.addEventListener("click", () => {
-			if (!doorOptions || Date.now() - doorAt > 110000) { $("hint").textContent = "Getting ready. Tap again."; btn.disabled = true; prefetchDoor(); return; }
-			const o = doorOptions; doorOptions = null; btn.disabled = true;
-			const publicKey = Object.assign({}, o, { challenge: b64uToBuf(o.challenge), allowCredentials: [] });
-			navigator.credentials.get({ publicKey }).then(async (cred) => {
-				let pos;
-				try { pos = await locate(); } catch (e) { showResult("bad", "No location", locationMessage(e)); return; }
-				const r = cred.response;
-				const payload = {
-					id: cred.id, rawId: bufToB64u(cred.rawId), type: cred.type,
-					response: {
-						clientDataJSON: bufToB64u(r.clientDataJSON),
-						authenticatorData: bufToB64u(r.authenticatorData),
-						signature: bufToB64u(r.signature),
-						userHandle: r.userHandle ? bufToB64u(r.userHandle) : null,
-					},
-				};
-				const res = await call("door_unlock", {
-					credential: JSON.stringify(payload),
-					latitude: pos.coords.latitude, longitude: pos.coords.longitude, accuracy: pos.coords.accuracy,
-					client_time: new Date().toISOString(),
-				});
-				if (res.ok) showResult("ok", "Door open", res.message);
-				else showResult("bad", "Door not opened", res.message);
-			}).catch(() => {
-				$("hint").textContent = "Cancelled. Tap Open a door to try again.";
-				prefetchDoor();
-			});
-		});
-		prefetchDoor();
-	}
+	// ---- punching, door, history, request --------------------------------------------------
+	let punchSlot, doorSlot, historySlot;
 
 	function wirePunch(doors) {
 		const btn = $("punch-btn");
+		punchSlot = challengeSlot("punch_options", () => { btn.disabled = false; $("hint").textContent = ""; $("send-request").disabled = false; });
 		btn.addEventListener("click", () => {
-			if (!punchOptions || Date.now() - optionsAt > 110000) { $("hint").textContent = "Getting ready. Tap again."; btn.disabled = true; prefetchOptions(); return; }
-			const o = punchOptions; punchOptions = null; btn.disabled = true;
-			const publicKey = Object.assign({}, o, { challenge: b64uToBuf(o.challenge), allowCredentials: [] });
+			const o = punchSlot.take();
+			if (!o) { $("hint").textContent = t("Getting ready. Tap again."); btn.disabled = true; punchSlot.fetch(); return; }
+			btn.disabled = true;
 			// navigator.credentials.get must run inside this click, before any await
-			navigator.credentials.get({ publicKey }).then(async (cred) => {
+			navigator.credentials.get({ publicKey: requestOptions(o) }).then(async (cred) => {
 				let pos;
-				try { pos = await locate(); } catch (e) { showResult("bad", "No location", locationMessage(e)); return; }
-				const r = cred.response;
-				const payload = {
-					id: cred.id, rawId: bufToB64u(cred.rawId), type: cred.type,
-					response: {
-						clientDataJSON: bufToB64u(r.clientDataJSON),
-						authenticatorData: bufToB64u(r.authenticatorData),
-						signature: bufToB64u(r.signature),
-						userHandle: r.userHandle ? bufToB64u(r.userHandle) : null,
-					},
-				};
+				try { pos = await locate(); } catch (e) { showResult("bad", t("No location"), locationMessage(e), true); return; }
 				const res = await call("punch_submit", {
-					credential: JSON.stringify(payload),
+					credential: JSON.stringify(assertionPayload(cred)),
 					latitude: pos.coords.latitude, longitude: pos.coords.longitude, accuracy: pos.coords.accuracy,
 					client_time: new Date().toISOString(),
 				});
-				if (res.ok) showResult("ok", res.employee_name ? "Welcome, " + res.employee_name : "Done", res.message);
-				else if (res.status === "Pending Review") showResult("review", "Sent for review", res.message);
-				else showResult("bad", "Not recorded", res.message);
+				if (res.ok) showResult("ok", res.employee_name ? t("Welcome, {0}", res.employee_name) : t("Done"), res.message);
+				else if (res.status === "Pending Review") showResult("review", t("Sent for review"), res.message);
+				else showResult("bad", t("Not recorded"), res.message, true);
 			}).catch(() => {
-				$("hint").textContent = "Cancelled. Tap Punch to try again.";
-				prefetchOptions();
+				$("hint").textContent = t("Cancelled. Tap Punch to try again.");
+				punchSlot.fetch();
 			});
 		});
-		$("again-btn").addEventListener("click", () => { show("punch"); prefetchOptions(); if (doors) prefetchDoor(); });
+
+		$("again-btn").addEventListener("click", () => backToPunch());
+		$("request-link").addEventListener("click", () => { $("reason").value = ""; show("request"); punchSlot.fetch(); });
+		$("request-back").addEventListener("click", () => backToPunch());
+		$("history-back").addEventListener("click", () => backToPunch());
+
+		// GPS did not work: confirm with the passkey, say why, HR decides
+		const send = $("send-request");
+		send.addEventListener("click", () => {
+			const reason = $("reason").value.trim();
+			if (reason.length < 5) { $("reason").focus(); return; }
+			const o = punchSlot.take();
+			if (!o) { send.disabled = true; punchSlot.fetch(); return; }
+			send.disabled = true;
+			navigator.credentials.get({ publicKey: requestOptions(o) }).then(async (cred) => {
+				const res = await call("punch_request", { credential: JSON.stringify(assertionPayload(cred)), reason: reason, client_time: new Date().toISOString() });
+				if (res.status === "Pending Review") showResult("review", t("Request sent"), res.message);
+				else showResult("bad", t("Not recorded"), res.message);
+			}).catch(() => { send.disabled = false; punchSlot.fetch(); });
+		});
+
+		// What happened lately
+		historySlot = challengeSlot("history_options", () => { $("history-btn").disabled = false; });
+		$("history-btn").addEventListener("click", () => {
+			const o = historySlot.take();
+			if (!o) { $("hint").textContent = t("Getting ready. Tap again."); $("history-btn").disabled = true; historySlot.fetch(); return; }
+			$("history-btn").disabled = true;
+			navigator.credentials.get({ publicKey: requestOptions(o) }).then(async (cred) => {
+				const res = await call("my_history", { credential: JSON.stringify(assertionPayload(cred)) });
+				if (!res.ok) { showResult("bad", t("Not recorded"), res.message); return; }
+				renderHistory(res);
+			}).catch(() => { $("hint").textContent = t("Cancelled. Tap Punch to try again."); historySlot.fetch(); });
+		});
+
 		if (doors) wireDoor();
 		if (loggedIn) {
 			$("session-only").hidden = false;
 			$("add-phone").addEventListener("click", (e) => {
 				e.preventDefault();
-				$("enrol-intro").textContent = "Add this phone to your account.";
+				$("enrol-intro").textContent = t("Add this phone to your account.");
 				wireEnrol("add_my_phone_start", "add_my_phone_finish", { start: {}, finish: {} });
 			});
 		}
 		show("punch");
-		prefetchOptions();
+		punchSlot.fetch();
+		historySlot.fetch();
+	}
+
+	function backToPunch() {
+		show("punch");
+		punchSlot.fetch(); historySlot.fetch();
+		if (doorSlot) doorSlot.fetch();
+	}
+
+	function renderHistory(res) {
+		const when = (s) => (s || "").slice(0, 16);
+		const mark = (status) => ({ "Accepted": t("Accepted"), "Pending Review": t("Pending Review"), "Rejected": t("Rejected"), "Granted": t("Opened"), "Denied": t("Refused") }[status] || status);
+		const box = $("history-list");
+		box.innerHTML = "";
+		const section = (title, rows, line) => {
+			const h = document.createElement("h2"); h.className = "punch-sub"; h.textContent = title; box.appendChild(h);
+			if (!rows.length) { const p = document.createElement("p"); p.className = "text-muted"; p.textContent = t("Nothing yet."); box.appendChild(p); return; }
+			rows.forEach((r) => {
+				const row = document.createElement("div"); row.className = "hist-row";
+				const a = document.createElement("span"); a.textContent = when(r.time);
+				const b = document.createElement("span"); b.className = "hist-" + String(r.status).toLowerCase().replace(/\s+/g, "-"); b.textContent = line(r);
+				row.append(a, b); box.appendChild(row);
+			});
+		};
+		section(t("Recent punches"), res.punches, (r) => mark(r.status) + (r.no_gps ? " (" + t("no GPS") + ")" : "") + (r.note ? ": " + r.note : ""));
+		section(t("Recent door unlocks"), res.doors, (r) => (r.door || "") + " · " + mark(r.status));
+		$("who").textContent = res.employee_name || "";
+		show("history");
+	}
+
+	function wireDoor() {
+		const btn = $("door-btn");
+		btn.hidden = false;
+		doorSlot = challengeSlot("door_options", () => { btn.disabled = false; });
+		btn.addEventListener("click", () => {
+			const o = doorSlot.take();
+			if (!o) { $("hint").textContent = t("Getting ready. Tap again."); btn.disabled = true; doorSlot.fetch(); return; }
+			btn.disabled = true;
+			navigator.credentials.get({ publicKey: requestOptions(o) }).then(async (cred) => {
+				let pos;
+				try { pos = await locate(); } catch (e) { showResult("bad", t("No location"), locationMessage(e)); return; }
+				const res = await call("door_unlock", {
+					credential: JSON.stringify(assertionPayload(cred)),
+					latitude: pos.coords.latitude, longitude: pos.coords.longitude, accuracy: pos.coords.accuracy,
+					client_time: new Date().toISOString(),
+				});
+				if (res.ok) showResult("ok", t("Door open"), res.message);
+				else showResult("bad", t("Door not opened"), res.message);
+			}).catch(() => {
+				$("hint").textContent = t("Cancelled. Tap Open a door to try again.");
+				doorSlot.fetch();
+			});
+		});
+		doorSlot.fetch();
 	}
 
 	// ---- start -----------------------------------------------------------------------------
 	(async function init() {
+		const picker = $("lang");
+		Object.keys(LANGS).forEach((code) => { const o = document.createElement("option"); o.value = code; o.textContent = LANGS[code]; picker.appendChild(o); });
+		picker.value = lang;
+		picker.addEventListener("change", () => switchLanguage(picker.value));
+		if (!params.has("lang")) {
+			let saved = "";
+			try { saved = localStorage.getItem("punch_lang") || ""; } catch (e) { /* storage blocked */ }
+			const guess = (navigator.language || "en").slice(0, 2).toLowerCase();
+			const pick = LANGS[saved] ? saved : (LANGS[guess] ? guess : "en");
+			if (pick !== "en") { switchLanguage(pick); return; }
+		}
+		applyLanguage();
+
 		if (!supported()) {
-			showResult("bad", "Not supported", "This needs a secure (https) page and a phone browser with passkeys. Update your browser and try again.");
+			showResult("bad", t("Not supported"), t("This needs a secure (https) page and a phone browser with passkeys. Update your browser and try again."));
 			return;
 		}
 		const st = await call("status");
 		if (!st.enabled) { show("off"); return; }
+		noGpsRequests = !!st.no_gps_requests;
 		$("consent").textContent = st.consent.text;
 		if (enrolToken) {
-			$("enrol-intro").textContent = "Set up this phone to punch.";
+			$("enrol-intro").textContent = t("Set up this phone to punch.");
 			wireEnrol("enrol_start", "enrol_finish", { start: { token: enrolToken }, finish: { token: enrolToken } });
 		} else {
 			wirePunch(!!st.doors);

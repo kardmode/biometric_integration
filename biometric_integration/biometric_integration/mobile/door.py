@@ -11,6 +11,7 @@ purge job has nothing to blank there.
 """
 
 import frappe
+from frappe import _
 from frappe.utils import now_datetime
 
 from biometric_integration.biometric_integration.access_log import log_door_event
@@ -33,7 +34,7 @@ def is_enabled():
 
 def issue_options():
     if not is_enabled():
-        raise config.MobilePunchError("Opening doors from a phone is not switched on.")
+        raise config.MobilePunchError(_("Opening doors from a phone is not switched on."))
     return punch.issue_options(purpose="door")
 
 
@@ -97,11 +98,11 @@ def shift_allows(device, employee, when=None):
 def unlock(credential, latitude, longitude, accuracy, client_time=None, ip=None):
     """Handle one phone unlock. Returns a dict for the phone; raises MobilePunchError for a refusal."""
     if not is_enabled():
-        raise config.MobilePunchError("Opening doors from a phone is not switched on.")
+        raise config.MobilePunchError(_("Opening doors from a phone is not switched on."))
     try:
         lat, lng, acc = geo.parse_coordinates(latitude, longitude, accuracy)
     except ValueError:
-        raise config.MobilePunchError("We could not read your location. Allow location access and try again.")
+        raise config.MobilePunchError(_("We could not read your location. Allow location access and try again."))
 
     passkey, new_count, regressed = punch._verify_assertion(credential, purpose="door")
     now = now_datetime()
@@ -114,14 +115,14 @@ def unlock(credential, latitude, longitude, accuracy, client_time=None, ip=None)
 
     emp = punch._check_employee(passkey.employee)
     if abs(geo.clock_skew_seconds(client_time, now) or 0) > geo.CLOCK_SKEW_SECONDS:
-        raise config.MobilePunchError("Your phone's clock is wrong. Set it to automatic and try again.")
+        raise config.MobilePunchError(_("Your phone's clock is wrong. Set it to automatic and try again."))
 
     door, distance = nearest_door(lat, lng, phone_doors())
     if not door or distance > (door.phone_unlock_radius_m or 0):
-        raise config.MobilePunchError("You are not close enough to a door that opens from a phone.")
+        raise config.MobilePunchError(_("You are not close enough to a door that opens from a phone."))
     if acc > (door.phone_unlock_max_accuracy_m or 0):
         raise config.MobilePunchError(
-            f"Your location is too imprecise (about {round(acc)} m). Move closer to the door and try again."
+            _("Your location is too imprecise (about {0} m). Move closer to the door and try again.").format(round(acc))
         )
 
     device = frappe.get_doc("Biometric Device", door.name)
@@ -143,7 +144,7 @@ def unlock(credential, latitude, longitude, accuracy, client_time=None, ip=None)
             employee_name=employee.employee_name,
             timestamp=now,
         )
-        raise config.MobilePunchError(f"You are not allowed to open {name} right now. Ask HR.")
+        raise config.MobilePunchError(_("You are not allowed to open {0} right now. Ask HR.").format(name))
 
     try:
         device._pulse_relay()
@@ -158,7 +159,7 @@ def unlock(credential, latitude, longitude, accuracy, client_time=None, ip=None)
             employee_name=employee.employee_name,
             timestamp=now,
         )
-        raise config.MobilePunchError(f"{name} did not respond. Try again, or use the reader.")
+        raise config.MobilePunchError(_("{0} did not respond. Try again, or use the reader.").format(name))
 
     frappe.db.set_value(
         "Biometric Device",
@@ -175,4 +176,4 @@ def unlock(credential, latitude, longitude, accuracy, client_time=None, ip=None)
         employee_name=employee.employee_name,
         timestamp=now,
     )
-    return {"ok": True, "message": f"{name} unlocked.", "door": name, "employee_name": emp.employee_name}
+    return {"ok": True, "message": _("{0} unlocked.").format(name), "door": name, "employee_name": emp.employee_name}

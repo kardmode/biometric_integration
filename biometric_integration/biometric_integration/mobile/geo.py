@@ -9,7 +9,7 @@ from datetime import datetime
 EARTH_RADIUS_M = 6371008.8
 CLOCK_SKEW_SECONDS = 120
 # Flags that send an otherwise good punch to review instead of accepting it.
-BLOCKING_FLAGS = frozenset({"sign_count_regression", "impossible_travel"})
+BLOCKING_FLAGS = frozenset({"sign_count_regression", "impossible_travel", "shared_phone"})
 
 
 def haversine_m(lat1, lon1, lat2, lon2):
@@ -93,6 +93,7 @@ def collect_flags(
     travel_speed_kmh=None,
     max_speed_kmh=150,
     sign_count_regressed=False,
+    shared_phone=False,
 ):
     """Return the ordered list of flag names for a punch."""
     flags = []
@@ -106,6 +107,8 @@ def collect_flags(
         flags.append("impossible_travel")
     if sign_count_regressed:
         flags.append("sign_count_regression")
+    if shared_phone:
+        flags.append("shared_phone")
     return flags
 
 

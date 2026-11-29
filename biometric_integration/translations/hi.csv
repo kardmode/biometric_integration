@@ -1,0 +1,80 @@
+Punch,पंच करें
+Loading…,लोड हो रहा है…
+Phone punching is not switched on. Ask HR.,फ़ोन से पंच अभी चालू नहीं है। HR से पूछें।
+Set up this phone to punch.,पंच करने के लिए इस फ़ोन को सेट करें।
+I have read this and agree.,मैंने यह पढ़ लिया है और सहमत हूँ।
+"Name this phone (for example, My iPhone)","इस फ़ोन का नाम दें (जैसे, मेरा iPhone)"
+Create passkey,पासकी बनाएँ
+"Allow location when asked. You will confirm with your face, fingerprint or PIN.","पूछे जाने पर लोकेशन की अनुमति दें। आप चेहरे, फ़िंगरप्रिंट या पिन से पुष्टि करेंगे।"
+Open a door,दरवाज़ा खोलें
+My recent punches,मेरे हाल के पंच
+Add this phone to my account,इस फ़ोन को मेरे खाते में जोड़ें
+"GPS not working? Tell HR why. You will still confirm with your face, fingerprint or PIN, and HR will decide.","GPS काम नहीं कर रहा? HR को कारण बताएँ। आप फिर भी चेहरे, फ़िंगरप्रिंट या पिन से पुष्टि करेंगे, और HR निर्णय लेगा।"
+"Why is GPS not working? (for example, I am in the basement store)","GPS क्यों काम नहीं कर रहा? (जैसे, मैं बेसमेंट स्टोर में हूँ)"
+Send request,अनुरोध भेजें
+Back,वापस
+Location not working? Send a request to HR,लोकेशन काम नहीं कर रही? HR को अनुरोध भेजें
+Done,हो गया
+Too many tries. Wait a minute and try again.,बहुत अधिक प्रयास। एक मिनट रुकें और फिर कोशिश करें।
+"Something went wrong. Try again, or ask HR.","कुछ गड़बड़ हो गई। फिर कोशिश करें, या HR से पूछें।"
+"Location is blocked. Allow location for this site in your phone settings, then try again.","लोकेशन ब्लॉक है। अपने फ़ोन की सेटिंग में इस साइट के लिए लोकेशन की अनुमति दें, फिर कोशिश करें।"
+Could not get your location. Move to an open area and try again.,आपकी लोकेशन नहीं मिल सकी। खुली जगह पर जाएँ और फिर कोशिश करें।
+Cannot set up,सेट अप नहीं हो सका
+Phone,फ़ोन
+Phone ready,फ़ोन तैयार है
+Could not set up,सेट अप नहीं हो सका
+Cancelled,रद्द किया गया
+This phone is already set up.,यह फ़ोन पहले से सेट है।
+Setting up was cancelled or failed. Try again.,सेट अप रद्द हुआ या विफल रहा। फिर कोशिश करें।
+Getting ready. Tap again.,तैयार हो रहा है। फिर से टैप करें।
+No location,लोकेशन नहीं मिली
+"Welcome, {0}","स्वागत है, {0}"
+Sent for review,समीक्षा के लिए भेजा गया
+Not recorded,दर्ज नहीं हुआ
+Cancelled. Tap Punch to try again.,रद्द किया गया। फिर कोशिश करने के लिए पंच दबाएँ।
+Request sent,अनुरोध भेजा गया
+Accepted,स्वीकृत
+Pending Review,समीक्षा लंबित
+Rejected,अस्वीकृत
+Opened,खुला
+Refused,अस्वीकार
+Nothing yet.,अभी कुछ नहीं।
+Recent punches,हाल के पंच
+Recent door unlocks,हाल में खोले गए दरवाज़े
+no GPS,बिना GPS
+Door open,दरवाज़ा खुल गया
+Door not opened,दरवाज़ा नहीं खुला
+Cancelled. Tap Open a door to try again.,रद्द किया गया। फिर कोशिश करने के लिए दरवाज़ा खोलें दबाएँ।
+Not supported,समर्थित नहीं
+This needs a secure (https) page and a phone browser with passkeys. Update your browser and try again.,इसके लिए सुरक्षित (https) पेज और पासकी वाला फ़ोन ब्राउज़र चाहिए। अपना ब्राउज़र अपडेट करें और फिर कोशिश करें।
+Add this phone to your account.,इस फ़ोन को अपने खाते में जोड़ें।
+Phone punching is not switched on.,फ़ोन से पंच चालू नहीं है।
+This phone is ready. You can now punch.,यह फ़ोन तैयार है। अब आप पंच कर सकते हैं।
+Your login is not linked to an active employee.,आपका लॉगिन किसी सक्रिय कर्मचारी से जुड़ा नहीं है।
+Opening doors from a phone is not switched on.,फ़ोन से दरवाज़े खोलना चालू नहीं है।
+We could not read your location. Allow location access and try again.,हम आपकी लोकेशन नहीं पढ़ सके। लोकेशन की अनुमति दें और फिर कोशिश करें।
+Your phone's clock is wrong. Set it to automatic and try again.,आपके फ़ोन की घड़ी गलत है। उसे ऑटोमैटिक पर सेट करें और फिर कोशिश करें।
+You are not close enough to a door that opens from a phone.,आप फ़ोन से खुलने वाले किसी दरवाज़े के पर्याप्त पास नहीं हैं।
+Your location is too imprecise (about {0} m). Move closer to the door and try again.,आपकी लोकेशन पर्याप्त सटीक नहीं है (लगभग {0} मी)। दरवाज़े के पास जाएँ और फिर कोशिश करें।
+You are not allowed to open {0} right now. Ask HR.,आपको अभी {0} खोलने की अनुमति नहीं है। HR से पूछें।
+"{0} did not respond. Try again, or use the reader.","{0} ने जवाब नहीं दिया। फिर कोशिश करें, या रीडर का उपयोग करें।"
+{0} unlocked.,{0} खुल गया।
+This link is not valid or has expired. Ask HR for a new one.,यह लिंक मान्य नहीं है या समाप्त हो गया है। HR से नया लिंक माँगें।
+This employee is not active.,यह कर्मचारी सक्रिय नहीं है।
+Please read and accept the notice first.,कृपया पहले नोटिस पढ़ें और स्वीकार करें।
+This phone is already enrolled.,यह फ़ोन पहले से पंजीकृत है।
+"We could not verify this phone. Try again, or ask HR.","हम इस फ़ोन की पुष्टि नहीं कर सके। फिर कोशिश करें, या HR से पूछें।"
+Too many attempts. Wait a minute and try again.,बहुत अधिक प्रयास। एक मिनट रुकें और फिर कोशिश करें।
+Phone punching is not available for you. Ask HR.,फ़ोन से पंच आपके लिए उपलब्ध नहीं है। HR से पूछें।
+You are not set up to punch at any site. Ask HR.,आप किसी भी साइट पर पंच करने के लिए सेट नहीं हैं। HR से पूछें।
+Your location is too imprecise (about {0} m). Move to an open area and try again.,आपकी लोकेशन पर्याप्त सटीक नहीं है (लगभग {0} मी)। खुली जगह पर जाएँ और फिर कोशिश करें।
+"You are about {0} m from {1}, outside the allowed area.","आप {1} से लगभग {0} मी दूर हैं, अनुमत क्षेत्र से बाहर।"
+This punch needs a quick check.,इस पंच की जल्दी जाँच ज़रूरी है।
+Sent to HR for review. {0},समीक्षा के लिए HR को भेजा गया। {0}
+Your punch was saved but the attendance entry could not be created. HR has been told.,आपका पंच सहेजा गया लेकिन उपस्थिति प्रविष्टि नहीं बन सकी। HR को सूचित कर दिया गया है।
+"You already punched a moment ago, so this one was not counted again.","आपने अभी-अभी पंच किया था, इसलिए इसे दोबारा नहीं गिना गया।"
+Punch recorded.,पंच दर्ज हो गया।
+Punch requests without GPS are not allowed. Ask HR.,बिना GPS के पंच अनुरोध की अनुमति नहीं है। HR से पूछें।
+Please say briefly why GPS did not work.,कृपया संक्षेप में बताएँ कि GPS क्यों काम नहीं किया।
+You have sent the most requests allowed today. Ask HR.,आपने आज के लिए अनुमत अधिकतम अनुरोध भेज दिए हैं। HR से पूछें।
+Sent to HR for review. Your request was saved.,समीक्षा के लिए HR को भेजा गया। आपका अनुरोध सहेज लिया गया।
