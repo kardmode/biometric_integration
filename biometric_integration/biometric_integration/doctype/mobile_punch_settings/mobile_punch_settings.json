@@ -10,7 +10,8 @@
   "column_break_1",
   "cooldown_minutes",
   "gps_retention_days",
-  "max_speed_kmh"
+  "max_speed_kmh",
+  "door_unlock_enabled"
  ],
  "fields": [
   {
@@ -48,6 +49,13 @@
    "fieldtype": "Int",
    "label": "Impossible Travel Speed (km/h)",
    "default": "150"
+  },
+  {
+   "fieldname": "door_unlock_enabled",
+   "fieldtype": "Check",
+   "label": "Phone Door Unlock",
+   "default": "0",
+   "description": "Master switch. Each door must also be ticked Allow Unlock from Phone on its Biometric Device."
   }
  ],
  "index_web_pages_for_search": 0,

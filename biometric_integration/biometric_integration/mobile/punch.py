@@ -12,12 +12,12 @@ from biometric_integration.biometric_integration.mobile import config, geo
 SITE_FIELDS = ["name", "latitude", "longitude", "radius_m", "max_accuracy_m", "out_of_fence_action"]
 
 
-def issue_options():
-    """Request options for a punch; the challenge is stored single-use for 120 seconds."""
+def issue_options(purpose="punch"):
+    """Request options for a punch (or a door unlock); the challenge is stored single-use for 120 seconds."""
     from biometric_integration.biometric_integration.mobile import engine
 
     options, challenge = engine.authentication_options(config.get_rp_id())
-    config.store_challenge(challenge, {"purpose": "punch"})
+    config.store_challenge(challenge, {"purpose": purpose})
     return options
 
 
@@ -60,7 +60,21 @@ def _last_fix(employee, within_hours=24):
     return rows[0].latitude, rows[0].longitude, get_datetime(rows[0].server_time)
 
 
-def _verify_assertion(credential):
+MAX_ATTEMPTS_PER_MINUTE = 20
+
+
+def _throttle(passkey_name):
+    """Stop one passkey from being hammered (a stolen phone, a stuck script): 20 attempts a minute."""
+    cache = frappe.cache()
+    key = cache.make_key(f"bio_mobile_attempts:{passkey_name}")
+    count = cache.incrby(key, 1)
+    if count == 1:
+        cache.expire(key, 60)
+    if count > MAX_ATTEMPTS_PER_MINUTE:
+        raise config.MobilePunchError("Too many attempts. Wait a minute and try again.")
+
+
+def _verify_assertion(credential, purpose="punch"):
     """Resolve and verify the passkey. Returns (passkey row, new sign count, regressed)."""
     from biometric_integration.biometric_integration.mobile import engine
 
@@ -69,7 +83,7 @@ def _verify_assertion(credential):
     except engine.EngineError:
         raise config.MobilePunchError(config.GENERIC_FAILURE)
     payload = config.consume_challenge(challenge)
-    if not payload or payload.get("purpose") != "punch":
+    if not payload or payload.get("purpose") != purpose:
         raise config.MobilePunchError(config.GENERIC_FAILURE)
 
     credential_id = credential.get("rawId") or credential.get("id")
@@ -81,6 +95,7 @@ def _verify_assertion(credential):
     )
     if not passkey:
         raise config.MobilePunchError(config.GENERIC_FAILURE)
+    _throttle(passkey.name)
     handle = (credential.get("response") or {}).get("userHandle")
     if handle and passkey.user_handle and handle != passkey.user_handle:
         raise config.MobilePunchError(config.GENERIC_FAILURE)

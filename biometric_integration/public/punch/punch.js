@@ -108,7 +108,52 @@
 		optionsTimer = setTimeout(prefetchOptions, 80000);
 	}
 
-	function wirePunch() {
+	// ---- opening a door --------------------------------------------------------------------
+	let doorOptions = null, doorAt = 0, doorTimer = null;
+
+	async function prefetchDoor() {
+		const r = await call("door_options");
+		if (r.ok) { doorOptions = r.options; doorAt = Date.now(); $("door-btn").disabled = false; }
+		clearTimeout(doorTimer);
+		doorTimer = setTimeout(prefetchDoor, 80000);
+	}
+
+	function wireDoor() {
+		const btn = $("door-btn");
+		btn.hidden = false;
+		btn.addEventListener("click", () => {
+			if (!doorOptions || Date.now() - doorAt > 110000) { $("hint").textContent = "Getting ready. Tap again."; btn.disabled = true; prefetchDoor(); return; }
+			const o = doorOptions; doorOptions = null; btn.disabled = true;
+			const publicKey = Object.assign({}, o, { challenge: b64uToBuf(o.challenge), allowCredentials: [] });
+			navigator.credentials.get({ publicKey }).then(async (cred) => {
+				let pos;
+				try { pos = await locate(); } catch (e) { showResult("bad", "No location", locationMessage(e)); return; }
+				const r = cred.response;
+				const payload = {
+					id: cred.id, rawId: bufToB64u(cred.rawId), type: cred.type,
+					response: {
+						clientDataJSON: bufToB64u(r.clientDataJSON),
+						authenticatorData: bufToB64u(r.authenticatorData),
+						signature: bufToB64u(r.signature),
+						userHandle: r.userHandle ? bufToB64u(r.userHandle) : null,
+					},
+				};
+				const res = await call("door_unlock", {
+					credential: JSON.stringify(payload),
+					latitude: pos.coords.latitude, longitude: pos.coords.longitude, accuracy: pos.coords.accuracy,
+					client_time: new Date().toISOString(),
+				});
+				if (res.ok) showResult("ok", "Door open", res.message);
+				else showResult("bad", "Door not opened", res.message);
+			}).catch(() => {
+				$("hint").textContent = "Cancelled. Tap Open a door to try again.";
+				prefetchDoor();
+			});
+		});
+		prefetchDoor();
+	}
+
+	function wirePunch(doors) {
 		const btn = $("punch-btn");
 		btn.addEventListener("click", () => {
 			if (!punchOptions || Date.now() - optionsAt > 110000) { $("hint").textContent = "Getting ready. Tap again."; btn.disabled = true; prefetchOptions(); return; }
@@ -141,7 +186,8 @@
 				prefetchOptions();
 			});
 		});
-		$("again-btn").addEventListener("click", () => { show("punch"); prefetchOptions(); });
+		$("again-btn").addEventListener("click", () => { show("punch"); prefetchOptions(); if (doors) prefetchDoor(); });
+		if (doors) wireDoor();
 		if (loggedIn) {
 			$("session-only").hidden = false;
 			$("add-phone").addEventListener("click", (e) => {
@@ -167,7 +213,7 @@
 			$("enrol-intro").textContent = "Set up this phone to punch.";
 			wireEnrol("enrol_start", "enrol_finish", { start: { token: enrolToken }, finish: { token: enrolToken } });
 		} else {
-			wirePunch();
+			wirePunch(!!st.doors);
 		}
 	})();
 })();

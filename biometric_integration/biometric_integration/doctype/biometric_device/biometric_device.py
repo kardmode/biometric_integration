@@ -332,6 +332,26 @@ class BiometricDevice(Document):
         if not self.is_remote_user_authorized(invoker):
             frappe.throw(frappe._("User {0} is not authorized to remotely unlock {1}.").format(invoker, self.name), frappe.PermissionError)
 
+        self._pulse_relay()
+
+        # Update last unlock
+        now = now_datetime()
+        self.db_set("last_unlock_time", now)
+        self.db_set("last_unlock_user", invoker)
+
+        # Log to Door Access Log
+        log_door_event(
+            device=self.name,
+            status="Granted",
+            access_method=source,
+            details=f"Remote unlock triggered by {invoker}",
+            timestamp=now,
+        )
+
+        return {"status": "success", "message": frappe._("Door unlock pulse triggered successfully!")}
+
+    def _pulse_relay(self):
+        """Send the unlock pulse to the relay. Raises if the relay cannot be reached. No permission check."""
         # 1. Trigger Built-in Terminal Relay via Hikvision ISAPI
         if getattr(self, "relay_control_type", None) == "Built-in Terminal Relay (Hikvision ISAPI)" or not self.relay_control_type:
             password = self.get_password("password")
@@ -411,22 +431,6 @@ class BiometricDevice(Document):
                         frappe.throw(frappe._("ESP32 relay at {0} returned error {1}: {2}").format(url, resp.status_code, resp.text[:200]))
             except Exception as e:
                 frappe.throw(frappe._("Failed to connect to ESP32 relay at {0}: {1}").format(url, str(e)))
-
-        # Update last unlock
-        now = now_datetime()
-        self.db_set("last_unlock_time", now)
-        self.db_set("last_unlock_user", invoker)
-
-        # Log to Door Access Log
-        log_door_event(
-            device=self.name,
-            status="Granted",
-            access_method=source,
-            details=f"Remote unlock triggered by {invoker}",
-            timestamp=now,
-        )
-
-        return {"status": "success", "message": frappe._("Door unlock pulse triggered successfully!")}
 
 
 @frappe.whitelist()

@@ -15,11 +15,12 @@ import json
 import os
 import sys
 import unittest
+from unittest import mock
 
 import frappe
 from frappe.utils import add_to_date, now_datetime
 
-from biometric_integration.biometric_integration.mobile import api, config, enrol, maintenance, punch, review
+from biometric_integration.biometric_integration.mobile import api, config, door, enrol, maintenance, punch, review
 from biometric_integration.biometric_integration.tests.bench_checks import BenchCase, _refuse_commit
 from biometric_integration.biometric_integration.tests.soft_authenticator import SoftAuthenticator, b64url_decode
 
@@ -384,6 +385,191 @@ class TestMaintenanceAndEndpoints(MobileCase):
         self.assertIn("biometric_integration.biometric_integration.mobile.maintenance.revoke_inactive_passkeys", daily)
 
 
+class TestDoor(MobileCase):
+    """Phone door unlock: passkey + GPS at the door + the door's own access rules."""
+
+    def setUp(self):
+        super().setUp()
+        frappe.db.set_single_value(config.SETTINGS, "door_unlock_enabled", 1)
+        self.dev = self.make_door("ZZ Gate", LAT, LNG)
+        self.pulse = mock.patch(
+            "biometric_integration.biometric_integration.doctype.biometric_device.biometric_device.BiometricDevice._pulse_relay",
+            autospec=True,
+        ).start()
+        self.addCleanup(mock.patch.stopall)
+
+    def make_door(self, name, lat, lng, **kw):
+        return self.make_device(
+            name,
+            allow_phone_unlock=1,
+            phone_unlock_label=name,
+            phone_unlock_latitude=lat,
+            phone_unlock_longitude=lng,
+            phone_unlock_radius_m=30,
+            phone_unlock_max_accuracy_m=30,
+            **kw,
+        )
+
+    def door_assertion(self, **overrides):
+        options = door.issue_options()
+        self.counter += 1
+        args = {"challenge_b64": options["challenge"], "rp_id": RP, "origin": ORIGIN, "sign_count": self.counter}
+        args.update(overrides)
+        return self.auth.assertion(**args)
+
+    def open(self, lat=LAT, lng=LNG, accuracy=8, **overrides):
+        return door.unlock(self.door_assertion(**overrides), lat, lng, accuracy)
+
+    def logs(self, status=None):
+        filters = {"device": self.dev.name, "access_method": "Mobile Passkey"}
+        if status:
+            filters["status"] = status
+        return frappe.get_all("Door Access Log", filters=filters, fields=["name", "status", "employee", "details"])
+
+    def test_opens_at_the_door_and_logs_without_coordinates(self):
+        result = self.open()
+        self.assertTrue(result["ok"])
+        self.assertEqual(self.pulse.call_count, 1)
+        rows = self.logs("Granted")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].employee, self.emp)
+        self.assertNotIn(str(LAT)[:6], rows[0].details)
+        self.assertIn("accuracy", rows[0].details)
+
+    def test_switches_off_and_per_door_flag(self):
+        frappe.db.set_single_value(config.SETTINGS, "door_unlock_enabled", 0)
+        with self.assertRaises(config.MobilePunchError):
+            self.open()
+        frappe.db.set_single_value(config.SETTINGS, "door_unlock_enabled", 1)
+        frappe.db.set_value("Biometric Device", self.dev.name, "allow_phone_unlock", 0)
+        with self.assertRaises(config.MobilePunchError):
+            self.open()
+        self.assertEqual(self.pulse.call_count, 0)
+
+    def test_too_far_or_too_imprecise_never_pulses(self):
+        with self.assertRaises(config.MobilePunchError):
+            self.open(lat=LAT + 0.001)  # about 110 m
+        with self.assertRaises(config.MobilePunchError):
+            self.open(accuracy=80)
+        self.assertEqual(self.pulse.call_count, 0)
+
+    def test_employee_not_on_the_access_list_is_denied_and_logged(self):
+        device = frappe.get_doc("Biometric Device", self.dev.name)
+        device.allow_all_active_employees = 0
+        device.append("allowed_employees", {"employee": self.emps[1].name})
+        device.save(ignore_permissions=True)
+        with self.assertRaises(config.MobilePunchError):
+            self.open()
+        self.assertEqual(self.pulse.call_count, 0)
+        self.assertEqual(len(self.logs("Denied")), 1)
+        # a listed employee gets in
+        device.append("allowed_employees", {"employee": self.emp})
+        device.save(ignore_permissions=True)
+        self.assertTrue(self.open()["ok"])
+
+    def test_opt_out_is_refused(self):
+        frappe.db.set_value("Employee", self.emp, "custom_mobile_punch_allowed", 0)
+        with self.assertRaises(config.MobilePunchError):
+            self.open()
+        self.assertEqual(self.pulse.call_count, 0)
+
+    def test_relay_failure_is_reported_and_logged(self):
+        self.pulse.side_effect = RuntimeError("relay down")
+        with self.assertRaises(config.MobilePunchError) as ctx:
+            self.open()
+        self.assertIn("did not respond", str(ctx.exception))
+        self.assertEqual(len(self.logs("Denied")), 1)
+        self.assertEqual(len(self.logs("Granted")), 0)
+
+    def test_nearest_door_wins(self):
+        other = self.make_door("ZZ Shutter", LAT + 0.0001, LNG)  # about 11 m north
+        result = self.open(lat=LAT + 0.00009)  # closer to the shutter
+        self.assertEqual(result["door"], "ZZ Shutter")
+        self.assertEqual(self.pulse.call_args[0][0].name, other.name)
+
+    def test_a_punch_challenge_cannot_open_a_door_and_the_reverse(self):
+        punch_assertion = self.assertion()
+        with self.assertRaises(config.MobilePunchError):
+            door.unlock(punch_assertion, LAT, LNG, 8)
+        with self.assertRaises(config.MobilePunchError):
+            punch.submit(self.door_assertion(), LAT, LNG, 8)
+        self.assertEqual(self.pulse.call_count, 0)
+
+    def test_replay_is_refused(self):
+        assertion = self.door_assertion()
+        self.assertTrue(door.unlock(assertion, LAT, LNG, 8)["ok"])
+        with self.assertRaises(config.MobilePunchError):
+            door.unlock(assertion, LAT, LNG, 8)
+        self.assertEqual(self.pulse.call_count, 1)
+
+    def test_clock_far_off_is_refused(self):
+        with self.assertRaises(config.MobilePunchError):
+            door.unlock(self.door_assertion(), LAT, LNG, 8, client_time="2020-01-01T00:00:00Z")
+
+    def test_shift_gate(self):
+        class Shift:
+            def __init__(self, active):
+                self.active = active
+
+            def is_active_now(self, dt_obj=None):
+                return (self.active, "closed" if not self.active else None)
+
+        device = frappe._dict(allow_all_active_employees=0)
+        device.allowed_employees = [frappe._dict(employee=self.emp, access_shift="S1")]
+        device.allowed_access_roles = []
+        employee = frappe._dict(name=self.emp, custom_biometric_access_roles=[])
+        for active, expected in ((True, True), (False, False)):
+            with mock.patch("frappe.get_cached_doc", return_value=Shift(active)):
+                self.assertEqual(door.shift_allows(device, employee)[0], expected)
+        device.allowed_employees = [frappe._dict(employee=self.emp, access_shift=None)]
+        self.assertTrue(door.shift_allows(device, employee)[0])  # a row with no shift is open all day
+        device.allow_all_active_employees = 1
+        self.assertTrue(door.shift_allows(device, employee)[0])
+
+    def test_one_passkey_is_throttled(self):
+        for _i in range(punch.MAX_ATTEMPTS_PER_MINUTE):
+            self.open()
+        with self.assertRaises(config.MobilePunchError) as ctx:
+            self.open()
+        self.assertIn("Too many", str(ctx.exception))
+
+    def test_endpoints_status_and_guest_access(self):
+        frappe.set_user("Guest")
+        try:
+            self.assertTrue(api.status()["doors"])
+            self.assertTrue(api.door_options()["ok"])
+            self.assertFalse(api.door_unlock(credential="{}", latitude=1, longitude=1, accuracy=1)["ok"])
+        finally:
+            frappe.set_user("Administrator")
+        frappe.db.set_single_value(config.SETTINGS, "door_unlock_enabled", 0)
+        self.assertFalse(api.status()["doors"])
+        self.assertFalse(api.door_options()["ok"])
+
+
+class TestReportAndForms(MobileCase):
+    def test_summary_report_counts_by_status(self):
+        from biometric_integration.biometric_integration.report.mobile_punch_summary import mobile_punch_summary as rep
+
+        self.do_punch()
+        self.do_punch(lat=FAR[0], lng=FAR[1])
+        today = frappe.utils.today()
+        columns, rows = rep.execute({"from_date": today, "to_date": today, "employee": self.emp})
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0].total, rows[0].accepted, rows[0].pending), (2, 1, 1))
+        columns, rows = rep.execute({"from_date": today, "to_date": today, "group_by": "Employee and Day"})
+        self.assertIn("day", [c["fieldname"] for c in columns])
+        self.assertTrue(rows)
+
+    def test_workspace_has_a_pending_count_shortcut(self):
+        path = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "..", "workspace", "biometric_integration", "biometric_integration.json"
+        )
+        data = json.load(open(path, encoding="utf8"))
+        shortcut = next(s for s in data["shortcuts"] if s["label"] == "Pending Punches")
+        self.assertEqual(json.loads(shortcut["stats_filter"]), {"status": "Pending Review"})
+        self.assertIn("Pending Punches", data["content"])
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("site")
@@ -397,7 +583,7 @@ def main():
     frappe.db.commit = _refuse_commit
     try:
         suite = unittest.TestSuite()
-        for case in (TestEnrolment, TestPunch, TestMaintenanceAndEndpoints):
+        for case in (TestEnrolment, TestPunch, TestMaintenanceAndEndpoints, TestDoor, TestReportAndForms):
             for t in unittest.defaultTestLoader.loadTestsFromTestCase(case):
                 if not args.pattern or args.pattern.lower() in t.id().lower():
                     suite.addTest(t)

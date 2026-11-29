@@ -1,6 +1,6 @@
 # Mobile Punch (GPS + passkey) and Phone Door Access: Plan
 
-Status: Phase 1 built on the dev bench (2026-11-26), not committed, not on production. See section 13.
+Status: Phase 1 pushed (2026-11-28); Phases 2 and 3 built on the dev bench (2026-11-29). See sections 13 and 14. Not on production.
 
 ## 1. What we are building
 
@@ -237,3 +237,41 @@ on the dev bench; `/punch` renders and its calls work in the built-in browser. *
 Rollout when ready: push, `bench migrate` (new doctypes, custom fields), `pip install webauthn==2.7.0` (bench
 does this from the app's dependencies), set Mobile Punch Settings origin to the https address, create one
 Attendance Site, tick Enable, enrol one pilot employee.
+
+## 14. Phases 2 and 3 as built (2026-11-29)
+
+Built on the dev bench before the first real-phone test. 41 site checks, 16 pure tests and the 23
+existing checks pass; the whole flow, including a door unlock that sent a real pulse to a fake Shelly
+relay, was also run over HTTP against the dev server.
+
+**Phase 2 (HR side)**
+- Workspace "Biometric Integration": a **Phone Punching** group with a *Pending Punches* shortcut that
+  shows the Pending Review count, plus Mobile Punches, Attendance Sites, the summary report and
+  Mobile Punch Settings.
+- Report **Mobile Punch Summary** (HR Manager, System Manager): per employee or per employee and day,
+  with punches, accepted, pending, rejected, outside fence, flagged, first and last time.
+- Map picker: instead of an embedded map, a **Use My Current Location** button on Attendance Site and on
+  the door (stand at the place, press it) plus an Open on map link. No map library to maintain.
+- Rate limit per passkey: 20 attempts a minute across punching and doors (on top of the per-IP limits).
+- Not done: tuning the flag thresholds. That needs real punches from the pilot.
+
+**Phase 3 (phone door unlock)**
+- Off in two places: **Phone Door Unlock** in Mobile Punch Settings (master) and **Allow Unlock from
+  Phone** on each Biometric Device. Both default off.
+- Door fields on Biometric Device: name on phone, latitude, longitude, unlock radius (30 m) and worst
+  GPS accuracy (30 m).
+- `/punch` shows an **Open a door** button only when the master switch is on. One passkey check plus
+  one GPS fix; the server opens the nearest enabled door within its radius, never more than one.
+- Who may open: the door's existing rules (`is_employee_physically_authorized`: active, not exempt,
+  open-to-all, individual rows or Biometric Access Role rows) plus the row's Biometric Access Shift
+  must be running now. A row with no shift means any time. Employees need "phone punching allowed" too.
+- Every result is final, nothing is queued: too far, too imprecise, wrong clock (over 2 minutes),
+  sign-count regression, not on the list or outside the shift all refuse. A refusal that reached a door
+  is written to the Door Access Log as Denied.
+- Door Access Log gets method **Mobile Passkey**. Only the distance and accuracy are logged, never the
+  coordinates, so the 90-day purge has nothing to blank there.
+- A door challenge cannot be used for a punch and the other way round (each challenge carries its purpose).
+- `BiometricDevice.unlock_door` was split: the relay pulse is now `_pulse_relay()` (no behaviour change
+  for the desk unlock); the phone path calls it after its own checks.
+- Residual risk is as in section 8, and larger for doors because the result is physical. Keep it for
+  convenience gates and shutters; leave it off high-security doors.

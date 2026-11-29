@@ -13,7 +13,7 @@ def get_context(context):
     logged_in = frappe.session.user != "Guest"
     context.logged_in = logged_in
     context.csrf_token = frappe.sessions.get_csrf_token() if logged_in else ""
-    context.version = "3"
+    context.version = "4"
 
     # Same name and logo as the rest of the site
     website = frappe.get_cached_doc("Website Settings")

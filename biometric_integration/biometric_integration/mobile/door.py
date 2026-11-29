@@ -1,0 +1,178 @@
+# Copyright (c) 2026, NDV and contributors
+# For license information, please see license.txt
+
+"""
+Phone door unlock: a passkey proves which employee, a GPS fix proves they are at the door, and the
+door's own access rules decide whether that employee may open it. Opens only the nearest door that
+is ticked "Allow Unlock from Phone". Nothing is queued for review: it either opens or it does not.
+
+GPS coordinates are never written to the Door Access Log (only the distance and accuracy), so the
+purge job has nothing to blank there.
+"""
+
+import frappe
+from frappe.utils import now_datetime
+
+from biometric_integration.biometric_integration.access_log import log_door_event
+from biometric_integration.biometric_integration.mobile import config, geo, punch
+
+ACCESS_METHOD = "Mobile Passkey"
+DOOR_FIELDS = [
+    "name",
+    "phone_unlock_label",
+    "phone_unlock_latitude",
+    "phone_unlock_longitude",
+    "phone_unlock_radius_m",
+    "phone_unlock_max_accuracy_m",
+]
+
+
+def is_enabled():
+    return config.is_enabled() and bool(frappe.db.get_single_value(config.SETTINGS, "door_unlock_enabled"))
+
+
+def issue_options():
+    if not is_enabled():
+        raise config.MobilePunchError("Opening doors from a phone is not switched on.")
+    return punch.issue_options(purpose="door")
+
+
+def phone_doors():
+    """Doors that can be opened from a phone and have a position."""
+    rows = frappe.get_all(
+        "Biometric Device",
+        filters={"enable_access_control": 1, "allow_phone_unlock": 1},
+        fields=DOOR_FIELDS,
+    )
+    return [r for r in rows if r.phone_unlock_latitude or r.phone_unlock_longitude]
+
+
+def nearest_door(lat, lng, doors):
+    """(door, distance in metres) for the closest door, or (None, None)."""
+    best, best_distance = None, None
+    for door in doors:
+        distance = geo.haversine_m(lat, lng, door.phone_unlock_latitude, door.phone_unlock_longitude)
+        if best is None or distance < best_distance:
+            best, best_distance = door, distance
+    return best, best_distance
+
+
+def label(door):
+    return door.phone_unlock_label or door.name
+
+
+def shift_allows(device, employee, when=None):
+    """
+    The door's Biometric Access Shift for this employee (their own row, else a matching role row)
+    must be running now. No shift on the row, or an open-to-all door, means any time.
+    Returns (ok, reason).
+    """
+    if device.get("allow_all_active_employees"):
+        return True, None
+    shifts = []
+    for row in device.get("allowed_employees") or []:
+        if row.get("employee") == employee.name:
+            shifts.append(row.get("access_shift"))
+    role_shift = {
+        r.get("access_role"): r.get("access_shift") for r in device.get("allowed_access_roles") or [] if r.get("access_role")
+    }
+    for row in employee.get("custom_biometric_access_roles") or []:
+        name = row.get("access_role")
+        if name in role_shift:
+            shifts.append(role_shift[name])
+    if not shifts or any(not s for s in shifts):
+        return True, None  # a row without a shift is open all day
+    reason = None
+    for shift in shifts:
+        try:
+            active, msg = frappe.get_cached_doc("Biometric Access Shift", shift).is_active_now(dt_obj=when)
+        except Exception:
+            return True, None
+        if active:
+            return True, None
+        reason = msg
+    return False, reason
+
+
+def unlock(credential, latitude, longitude, accuracy, client_time=None, ip=None):
+    """Handle one phone unlock. Returns a dict for the phone; raises MobilePunchError for a refusal."""
+    if not is_enabled():
+        raise config.MobilePunchError("Opening doors from a phone is not switched on.")
+    try:
+        lat, lng, acc = geo.parse_coordinates(latitude, longitude, accuracy)
+    except ValueError:
+        raise config.MobilePunchError("We could not read your location. Allow location access and try again.")
+
+    passkey, new_count, regressed = punch._verify_assertion(credential, purpose="door")
+    now = now_datetime()
+    updates = {"last_used": now, "sign_count": max(new_count, passkey.sign_count or 0)}
+    if regressed:
+        updates["flagged"] = 1
+    frappe.db.set_value("Employee Passkey", passkey.name, updates, update_modified=False)
+    if regressed:
+        raise config.MobilePunchError(config.GENERIC_FAILURE)
+
+    emp = punch._check_employee(passkey.employee)
+    if abs(geo.clock_skew_seconds(client_time, now) or 0) > geo.CLOCK_SKEW_SECONDS:
+        raise config.MobilePunchError("Your phone's clock is wrong. Set it to automatic and try again.")
+
+    door, distance = nearest_door(lat, lng, phone_doors())
+    if not door or distance > (door.phone_unlock_radius_m or 0):
+        raise config.MobilePunchError("You are not close enough to a door that opens from a phone.")
+    if acc > (door.phone_unlock_max_accuracy_m or 0):
+        raise config.MobilePunchError(
+            f"Your location is too imprecise (about {round(acc)} m). Move closer to the door and try again."
+        )
+
+    device = frappe.get_doc("Biometric Device", door.name)
+    employee = frappe.get_doc("Employee", passkey.employee)
+    name = label(door)
+    detail = f"from phone, about {round(distance)} m from the door, GPS accuracy about {round(acc)} m"
+
+    allowed = device.is_employee_physically_authorized(employee_doc=employee)
+    reason = None if allowed else "not on this door's access list"
+    if allowed:
+        allowed, reason = shift_allows(device, employee, when=now)
+    if not allowed:
+        log_door_event(
+            device=device.name,
+            status="Denied",
+            access_method=ACCESS_METHOD,
+            details=f"Phone unlock refused ({reason}), {detail}",
+            employee=employee.name,
+            employee_name=employee.employee_name,
+            timestamp=now,
+        )
+        raise config.MobilePunchError(f"You are not allowed to open {name} right now. Ask HR.")
+
+    try:
+        device._pulse_relay()
+    except Exception:
+        frappe.log_error(title="Phone door unlock failed", message=frappe.get_traceback())
+        log_door_event(
+            device=device.name,
+            status="Denied",
+            access_method=ACCESS_METHOD,
+            details=f"Phone unlock authorised but the relay did not respond, {detail}",
+            employee=employee.name,
+            employee_name=employee.employee_name,
+            timestamp=now,
+        )
+        raise config.MobilePunchError(f"{name} did not respond. Try again, or use the reader.")
+
+    frappe.db.set_value(
+        "Biometric Device",
+        device.name,
+        {"last_unlock_time": now, "last_unlock_user": employee.get("user_id") or None},
+        update_modified=False,
+    )
+    log_door_event(
+        device=device.name,
+        status="Granted",
+        access_method=ACCESS_METHOD,
+        details=f"Unlocked {detail}",
+        employee=employee.name,
+        employee_name=employee.employee_name,
+        timestamp=now,
+    )
+    return {"ok": True, "message": f"{name} unlocked.", "door": name, "employee_name": emp.employee_name}

@@ -40,6 +40,15 @@
   "allow_all_active_employees",
   "allowed_access_roles",
   "allowed_employees",
+  "phone_unlock_section",
+  "allow_phone_unlock",
+  "phone_unlock_label",
+  "phone_unlock_latitude",
+  "phone_unlock_longitude",
+  "column_break_phone_unlock",
+  "phone_unlock_radius_m",
+  "phone_unlock_max_accuracy_m",
+  "phone_unlock_map_link",
   "door_schedule_section",
   "enable_free_passage",
   "free_passage_shift",
@@ -417,6 +426,67 @@
    "label": "Last Unlocked By",
    "options": "User",
    "read_only": 1
+  },
+  {
+   "depends_on": "eval:doc.enable_access_control",
+   "fieldname": "phone_unlock_section",
+   "fieldtype": "Section Break",
+   "label": "Phone Unlock (passkey + GPS)"
+  },
+  {
+   "default": "0",
+   "description": "Let employees open this door from their phone: passkey proves who, GPS proves they are at the door. A GPS fix is weaker than standing at the reader, so use it for convenience gates and shutters, not high-security doors. Also needs Phone Door Unlock switched on in Mobile Punch Settings.",
+   "fieldname": "allow_phone_unlock",
+   "fieldtype": "Check",
+   "label": "Allow Unlock from Phone"
+  },
+  {
+   "depends_on": "eval:doc.allow_phone_unlock",
+   "description": "Shown on the phone, for example Main Gate.",
+   "fieldname": "phone_unlock_label",
+   "fieldtype": "Data",
+   "label": "Name on Phone"
+  },
+  {
+   "depends_on": "eval:doc.allow_phone_unlock",
+   "fieldname": "phone_unlock_latitude",
+   "fieldtype": "Float",
+   "label": "Door Latitude",
+   "precision": "9"
+  },
+  {
+   "depends_on": "eval:doc.allow_phone_unlock",
+   "fieldname": "phone_unlock_longitude",
+   "fieldtype": "Float",
+   "label": "Door Longitude",
+   "precision": "9"
+  },
+  {
+   "fieldname": "column_break_phone_unlock",
+   "fieldtype": "Column Break",
+   "depends_on": "eval:doc.allow_phone_unlock"
+  },
+  {
+   "default": "30",
+   "depends_on": "eval:doc.allow_phone_unlock",
+   "description": "How close the phone must be, in metres.",
+   "fieldname": "phone_unlock_radius_m",
+   "fieldtype": "Int",
+   "label": "Unlock Radius (m)"
+  },
+  {
+   "default": "30",
+   "depends_on": "eval:doc.allow_phone_unlock",
+   "description": "Worst GPS accuracy accepted, in metres.",
+   "fieldname": "phone_unlock_max_accuracy_m",
+   "fieldtype": "Int",
+   "label": "Worst GPS Accuracy Allowed (m)"
+  },
+  {
+   "depends_on": "eval:doc.allow_phone_unlock",
+   "fieldname": "phone_unlock_map_link",
+   "fieldtype": "HTML",
+   "label": "Map"
   }
  ],
  "grid_page_length": 50,

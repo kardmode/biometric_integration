@@ -55,7 +55,7 @@
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Method",
-   "options": "Face Recognition\nRemote Desk Unlock\nMobile Web Button\nRFID Phone Sticker\nKeyfob / Card\nNo-Touch IR Wave\nDoor Position Sensor\nManual Override\nSystem Timer\nKeypad PIN\nDuress PIN\nTamper Sensor\nBlacklist Scan"
+   "options": "Face Recognition\nRemote Desk Unlock\nMobile Web Button\nRFID Phone Sticker\nKeyfob / Card\nNo-Touch IR Wave\nDoor Position Sensor\nManual Override\nSystem Timer\nKeypad PIN\nDuress PIN\nTamper Sensor\nBlacklist Scan\nMobile Passkey"
   },
   {
    "fieldname": "column_break_1",

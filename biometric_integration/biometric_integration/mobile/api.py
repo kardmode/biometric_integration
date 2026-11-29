@@ -10,7 +10,7 @@ import frappe
 from frappe import _
 from frappe.rate_limiter import rate_limit
 
-from biometric_integration.biometric_integration.mobile import config, enrol, punch, review
+from biometric_integration.biometric_integration.mobile import config, door, enrol, punch, review
 
 
 def _credential(value):
@@ -35,6 +35,7 @@ def status():
     """What the /punch page needs before it shows anything."""
     return {
         "enabled": config.is_enabled(),
+        "doors": door.is_enabled(),
         "consent": {"version": config.CONSENT_VERSION, "text": config.CONSENT_TEXT},
     }
 
@@ -122,6 +123,30 @@ def punch_submit(credential, latitude, longitude, accuracy, client_time=None):
             client_time=client_time,
             ip=getattr(frappe.local, "request_ip", None),
             user_agent=request.headers.get("User-Agent") if request else None,
+        )
+    )
+
+
+# ---- Phone door unlock ---------------------------------------------------------------------
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+@rate_limit(key="mobile_door_options", limit=120, seconds=60)
+def door_options():
+    return _guarded(lambda: {"ok": True, "options": door.issue_options()})
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+@rate_limit(key="mobile_door_unlock", limit=120, seconds=60)
+def door_unlock(credential, latitude, longitude, accuracy, client_time=None):
+    return _guarded(
+        lambda: door.unlock(
+            _credential(credential),
+            latitude,
+            longitude,
+            accuracy,
+            client_time=client_time,
+            ip=getattr(frappe.local, "request_ip", None),
         )
     )
 
