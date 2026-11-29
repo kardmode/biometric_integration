@@ -760,6 +760,20 @@ class TestExtras(MobileCase):
         for fieldname, expected in (("door_quiet_from_hour", "22"), ("door_quiet_to_hour", "5")):
             self.assertEqual(str(meta.get_field(fieldname).default), expected)
 
+    def test_equal_quiet_hours_fall_back_to_the_default_window(self):
+        from datetime import time
+
+        from biometric_integration.biometric_integration.mobile import alerts
+
+        frappe.db.sql("delete from `tabSingles` where doctype = %s and field like 'door_quiet%%'", config.SETTINGS)
+        self.assertEqual(alerts.quiet_window(), (time(22, 0), time(5, 0)))
+        frappe.db.set_single_value(config.SETTINGS, "door_quiet_from_hour", 0)
+        frappe.db.set_single_value(config.SETTINGS, "door_quiet_to_hour", 0)
+        self.assertEqual(alerts.quiet_window(), (time(22, 0), time(5, 0)))
+        frappe.db.set_single_value(config.SETTINGS, "door_quiet_from_hour", 23)
+        frappe.db.set_single_value(config.SETTINGS, "door_quiet_to_hour", 6)
+        self.assertEqual(alerts.quiet_window(), (time(23, 0), time(6, 0)))
+
     def test_quiet_hours_window_may_wrap_midnight(self):
         from datetime import datetime, time
 

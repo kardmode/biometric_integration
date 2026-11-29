@@ -90,6 +90,19 @@ def _in_quiet_hours(moment, start, end):
     return (start <= t < end) if start <= end else (t >= start or t < end)
 
 
+def quiet_window():
+    """
+    (start, end) times of day for the door digest. A site that had settings before these fields existed
+    reads 0 and 0 until HR sets them, which would be an empty window, so equal hours mean the default
+    22:00 to 05:00.
+    """
+    start = int(config.get_setting("door_quiet_from_hour", 22)) % 24
+    end = int(config.get_setting("door_quiet_to_hour", 5)) % 24
+    if start == end:
+        start, end = 22, 5
+    return datetime.time(start, 0), datetime.time(end, 0)
+
+
 def door_digest():
     """
     Daily: tell HR about phone door unlocks that happened in the quiet hours, or several refused tries.
@@ -98,8 +111,7 @@ def door_digest():
     if not config.is_enabled() or not config.get_setting("door_digest_enabled", 1):
         return None
     try:
-        start = datetime.time(int(config.get_setting("door_quiet_from_hour", 22)) % 24, 0)
-        end = datetime.time(int(config.get_setting("door_quiet_to_hour", 5)) % 24, 0)
+        start, end = quiet_window()
         since = frappe.utils.add_to_date(frappe.utils.now_datetime(), hours=-24)
         rows = frappe.get_all(
             "Door Access Log",
