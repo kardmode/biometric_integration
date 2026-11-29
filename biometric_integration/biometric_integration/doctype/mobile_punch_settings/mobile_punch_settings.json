@@ -11,7 +11,11 @@
   "cooldown_minutes",
   "gps_retention_days",
   "max_speed_kmh",
-  "door_unlock_enabled"
+  "door_unlock_enabled",
+  "alerts_section",
+  "notify_hr_on_review",
+  "notify_employee_on_decision",
+  "email_employee_on_decision"
  ],
  "fields": [
   {
@@ -56,6 +60,32 @@
    "label": "Phone Door Unlock",
    "default": "0",
    "description": "Master switch. Each door must also be ticked Allow Unlock from Phone on its Biometric Device."
+  },
+  {
+   "fieldname": "alerts_section",
+   "fieldtype": "Section Break",
+   "label": "Review Alerts"
+  },
+  {
+   "fieldname": "notify_hr_on_review",
+   "fieldtype": "Check",
+   "default": "1",
+   "label": "Tell HR When a Punch Needs Review",
+   "description": "In-app notification to every enabled HR Manager. Email follows each person's Notification Settings."
+  },
+  {
+   "fieldname": "notify_employee_on_decision",
+   "fieldtype": "Check",
+   "default": "1",
+   "label": "Tell Employee When HR Decides",
+   "description": "In-app, for employees who have a login."
+  },
+  {
+   "fieldname": "email_employee_on_decision",
+   "fieldtype": "Check",
+   "default": "0",
+   "label": "Email Employee the Decision",
+   "description": "Uses the employee's preferred, company or personal email."
   }
  ],
  "index_web_pages_for_search": 0,

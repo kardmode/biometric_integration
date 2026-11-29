@@ -28,7 +28,7 @@ DOOR_FIELDS = [
 
 
 def is_enabled():
-    return config.is_enabled() and bool(frappe.db.get_single_value(config.SETTINGS, "door_unlock_enabled"))
+    return config.is_enabled() and bool(config.get_setting("door_unlock_enabled", 0))
 
 
 def issue_options():

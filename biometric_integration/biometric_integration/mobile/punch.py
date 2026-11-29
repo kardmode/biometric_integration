@@ -7,7 +7,7 @@ import frappe
 from frappe.utils import add_to_date, get_datetime, now_datetime
 
 from biometric_integration.biometric_integration.checkin_utils import record_checkin
-from biometric_integration.biometric_integration.mobile import config, geo
+from biometric_integration.biometric_integration.mobile import alerts, config, geo
 
 SITE_FIELDS = ["name", "latitude", "longitude", "radius_m", "max_accuracy_m", "out_of_fence_action"]
 
@@ -142,7 +142,7 @@ def submit(credential, latitude, longitude, accuracy, client_time=None, ip=None,
         skew_seconds=geo.clock_skew_seconds(client_time, now),
         same_spot_as_last=geo.same_spot(prev and prev[:2], (lat, lng)),
         travel_speed_kmh=geo.speed_kmh(prev, (lat, lng, now)),
-        max_speed_kmh=frappe.db.get_single_value(config.SETTINGS, "max_speed_kmh") or 150,
+        max_speed_kmh=int(config.get_setting("max_speed_kmh", 150)) or 150,
         sign_count_regressed=regressed,
     )
 
@@ -207,6 +207,8 @@ def _save(record, status, flags, message, emp=None):
     """Insert the Mobile Punch; for Accepted also create the Employee Checkin."""
     doc = frappe.get_doc({**record, "status": status, "flags_text": ", ".join(flags)})
     doc.insert(ignore_permissions=True)
+    if status == "Pending Review":
+        alerts.notify_pending(doc)
     result = {
         "ok": status == "Accepted",
         "status": status,
@@ -229,12 +231,12 @@ def create_checkin(doc):
     Create the Employee Checkin for an accepted Mobile Punch (also used by review approval).
     Direction is left empty: HRMS pairs IN/OUT from the shift's alternating-entries setting.
     """
-    window = frappe.db.get_single_value(config.SETTINGS, "cooldown_minutes")
+    window = int(config.get_setting("cooldown_minutes", 5))
     result = record_checkin(
         None,
         doc.server_time,
         device_id=f"Mobile: {doc.site}" if doc.site else "Mobile",
-        cooldown_minutes=5 if window is None else window,
+        cooldown_minutes=window,
         employee={"name": doc.employee},
     )
     if result["status"] == "created":

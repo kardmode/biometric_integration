@@ -35,8 +35,7 @@ def revoke_inactive_passkeys():
 
 def purge_old_coordinates():
     """Blank raw coordinates older than the retention period; keep site, distance and result."""
-    days = frappe.db.get_single_value(config.SETTINGS, "gps_retention_days")
-    days = 90 if days is None else int(days)
+    days = int(config.get_setting("gps_retention_days", 90))
     if days <= 0:
         return 0
     cutoff = add_to_date(now_datetime(), days=-days)

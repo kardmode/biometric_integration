@@ -7,7 +7,7 @@ import frappe
 from frappe import _
 from frappe.utils import now_datetime
 
-from biometric_integration.biometric_integration.mobile import punch
+from biometric_integration.biometric_integration.mobile import alerts, punch
 
 REVIEW_ROLES = ("HR Manager", "System Manager")
 
@@ -43,6 +43,7 @@ def review(names, action, note=None):
             },
             update_modified=False,
         )
+        alerts.notify_decision(doc, new_status, frappe.session.user, note)
         if action == "approve":
             punch.create_checkin(doc)
             counts["approved"] += 1

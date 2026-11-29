@@ -31,8 +31,20 @@ class MobilePunchError(Exception):
     """A refusal whose message is safe to show to the person using the phone."""
 
 
+def get_setting(fieldname, default):
+    """
+    A Mobile Punch Settings value, or ``default`` while the page has never been saved. Frappe does not
+    apply field defaults to a Single that has no stored row, and returns 0 for a missing number or tick.
+    """
+    found = frappe.db.sql("select value from `tabSingles` where doctype = %s and field = %s", (SETTINGS, fieldname))
+    row = found[0][0] if found else None
+    if row is None or row == "":
+        return default
+    return type(default)(frappe.utils.cint(row)) if isinstance(default, (int, bool)) else row
+
+
 def is_enabled():
-    return bool(frappe.db.get_single_value(SETTINGS, "enabled"))
+    return bool(get_setting("enabled", 0))
 
 
 def get_origin():

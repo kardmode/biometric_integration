@@ -570,6 +570,83 @@ class TestReportAndForms(MobileCase):
         self.assertIn("Pending Punches", data["content"])
 
 
+class TestAlerts(MobileCase):
+    """HR hears about punches that need review; the employee hears the decision."""
+
+    def make_user(self, email, roles):
+        user = frappe.get_doc(
+            {"doctype": "User", "email": email, "first_name": "ZZ", "send_welcome_email": 0, "enabled": 1}
+        )
+        user.insert(ignore_permissions=True)
+        for role in roles:
+            user.append("roles", {"role": role})
+        user.save(ignore_permissions=True)
+        return user.name
+
+    def notes(self, user, document_name=None):
+        filters = {"for_user": user, "document_type": "Mobile Punch"}
+        if document_name:
+            filters["document_name"] = document_name
+        return frappe.get_all("Notification Log", filters=filters, fields=["name", "subject", "document_name"])
+
+    def setUp(self):
+        super().setUp()
+        self.hr = self.make_user("zz.hr.alerts@example.com", ["HR Manager"])
+        self.staff = self.make_user("zz.staff.alerts@example.com", ["Employee"])
+
+    def test_settings_never_saved_use_the_documented_defaults(self):
+        # a fresh site has no stored row for the Single, and Frappe would read 0 for every number and tick
+        frappe.db.sql("delete from `tabSingles` where doctype = %s", config.SETTINGS)
+        self.assertFalse(config.is_enabled())
+        self.assertEqual(config.get_setting("cooldown_minutes", 5), 5)
+        self.assertEqual(config.get_setting("gps_retention_days", 90), 90)
+        self.assertEqual(config.get_setting("max_speed_kmh", 150), 150)
+        self.assertEqual(config.get_setting("notify_hr_on_review", 1), 1)
+        frappe.db.set_single_value(config.SETTINGS, "gps_retention_days", 30)
+        self.assertEqual(config.get_setting("gps_retention_days", 90), 30)
+        frappe.db.set_single_value(config.SETTINGS, "notify_hr_on_review", 0)
+        self.assertEqual(config.get_setting("notify_hr_on_review", 1), 0)
+
+    def test_pending_punch_alerts_hr_without_coordinates(self):
+        result = self.do_punch(lat=FAR[0], lng=FAR[1])
+        self.assertEqual(result["status"], "Pending Review")
+        rows = self.notes(self.hr, result["punch"])
+        self.assertEqual(len(rows), 1)
+        self.assertIn("ZZ Test Site", rows[0].subject)
+        self.assertNotIn(str(FAR[0])[:5], rows[0].subject)
+
+    def test_accepted_punch_sends_no_alert(self):
+        result = self.do_punch()
+        self.assertEqual(result["status"], "Accepted")
+        self.assertEqual(self.notes(self.hr, result["punch"]), [])
+
+    def test_hr_alert_can_be_switched_off(self):
+        frappe.db.set_single_value(config.SETTINGS, "notify_hr_on_review", 0)
+        result = self.do_punch(lat=FAR[0], lng=FAR[1])
+        self.assertEqual(self.notes(self.hr, result["punch"]), [])
+
+    def test_employee_with_a_login_hears_the_decision(self):
+        frappe.db.set_value("Employee", self.emp, "user_id", self.staff)
+        result = self.do_punch(lat=FAR[0], lng=FAR[1])
+        review.review([result["punch"]], "approve", "Visited the supplier")
+        rows = self.notes(self.staff, result["punch"])
+        self.assertEqual(len(rows), 1)
+        self.assertIn("approved", rows[0].subject)
+        self.assertIn("Visited the supplier", rows[0].subject)
+
+    def test_rejection_and_a_failure_in_alerts_do_not_break_the_review(self):
+        frappe.db.set_value("Employee", self.emp, "user_id", self.staff)
+        result = self.do_punch(lat=FAR[0], lng=FAR[1])
+        from biometric_integration.biometric_integration.mobile import alerts
+
+        with mock.patch.object(alerts, "_log", side_effect=RuntimeError("boom")) as patched:
+            alerts.notify_decision(frappe._dict(name=result["punch"], employee=self.emp, server_time=now_datetime()), "Rejected", "Administrator")
+            self.assertTrue(patched.called)
+        counts = review.review([result["punch"]], "reject")
+        self.assertEqual(counts["rejected"], 1)
+        self.assertIn("rejected", self.notes(self.staff, result["punch"])[0].subject)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("site")
@@ -583,7 +660,7 @@ def main():
     frappe.db.commit = _refuse_commit
     try:
         suite = unittest.TestSuite()
-        for case in (TestEnrolment, TestPunch, TestMaintenanceAndEndpoints, TestDoor, TestReportAndForms):
+        for case in (TestEnrolment, TestPunch, TestMaintenanceAndEndpoints, TestDoor, TestReportAndForms, TestAlerts):
             for t in unittest.defaultTestLoader.loadTestsFromTestCase(case):
                 if not args.pattern or args.pattern.lower() in t.id().lower():
                     suite.addTest(t)

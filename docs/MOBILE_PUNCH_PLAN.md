@@ -275,3 +275,14 @@ relay, was also run over HTTP against the dev server.
   for the desk unlock); the phone path calls it after its own checks.
 - Residual risk is as in section 8, and larger for doors because the result is physical. Keep it for
   convenience gates and shutters; leave it off high-security doors.
+
+## 15. Review alerts and a settings fix (2026-11-29)
+
+- **Alerts:** a punch that lands in Pending Review sends an in-app notification (the bell) to every enabled
+  HR Manager; when HR approves or rejects, an employee who has a login is told. Optional email to the
+  employee (off by default). Email to HR follows each person's own Notification Settings. Messages carry
+  the site and distance, never coordinates. A failure in alerts is logged and never stops a punch or review.
+  Switches in Mobile Punch Settings: Tell HR, Tell Employee, Email Employee.
+- **Bug found and fixed:** a Single that has never been saved has no stored row, so Frappe ignores field
+  defaults and reads 0. That would have meant no 5-minute punch debounce, **GPS purge never running**, and
+  alerts off on a fresh site. Every setting now reads through `config.get_setting(field, default)`.
