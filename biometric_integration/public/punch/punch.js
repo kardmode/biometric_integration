@@ -111,7 +111,6 @@
 			const apply = () => {
 				locBlocked = st.state === "denied";
 				$("loc-blocked").hidden = !locBlocked;
-				$("loc-request").hidden = !(locBlocked && noGpsRequests);
 			};
 			apply();
 			st.onchange = apply;
@@ -185,14 +184,14 @@
 		const btn = $("punch-btn");
 		punchSlot = challengeSlot("punch_options", () => { btn.disabled = false; $("hint").textContent = ""; $("send-request").disabled = false; });
 		btn.addEventListener("click", () => {
-			if (locBlocked) { showResult("bad", t("No location"), locationMessage({ code: 1 }), true); return; }
+			if (locBlocked) { showResult("bad", t("No location"), locationMessage({ code: 1 })); return; }
 			const o = punchSlot.take();
 			if (!o) { $("hint").textContent = t("Getting ready. Tap again."); btn.disabled = true; punchSlot.fetch(); return; }
 			btn.disabled = true;
 			// navigator.credentials.get must run inside this click, before any await
 			navigator.credentials.get({ publicKey: requestOptions(o) }).then(async (cred) => {
 				let pos;
-				try { pos = await locate(); } catch (e) { showResult("bad", t("No location"), locationMessage(e), true); return; }
+				try { pos = await locate(); } catch (e) { showResult("bad", t("No location"), locationMessage(e), !(e && e.code === 1)); return; }
 				const res = await call("punch_submit", {
 					credential: JSON.stringify(assertionPayload(cred)),
 					latitude: pos.coords.latitude, longitude: pos.coords.longitude, accuracy: pos.coords.accuracy,
@@ -210,7 +209,6 @@
 		$("again-btn").addEventListener("click", () => backToPunch());
 		const openRequest = () => { $("reason").value = ""; show("request"); punchSlot.fetch(); };
 		$("request-link").addEventListener("click", openRequest);
-		$("loc-request").addEventListener("click", openRequest);
 		$("request-back").addEventListener("click", () => backToPunch());
 		$("history-back").addEventListener("click", () => backToPunch());
 

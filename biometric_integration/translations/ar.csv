@@ -47,7 +47,7 @@ Door not opened,لم يُفتح الباب
 Cancelled. Tap Open a door to try again.,أُلغي. اضغط افتح باب للمحاولة مجددًا.
 Not supported,غير مدعوم
 This needs a secure (https) page and a phone browser with passkeys. Update your browser and try again.,يتطلب هذا صفحة آمنة (https) ومتصفح هاتف يدعم مفاتيح المرور. حدّث متصفحك وحاول مجددًا.
-"Location is blocked for this site. Allow it in your phone, or send a request to HR.",الموقع محظور لهذا الموقع. اسمح به في هاتفك أو أرسل طلبًا إلى الموارد البشرية.
+"Location is blocked for this site. Allow it in your phone, then try again.",الموقع محظور لهذا الموقع. اسمح به في هاتفك ثم حاول مجددًا.
 "iPhone (Safari): tap aA in the address bar, then Website Settings, Location, Allow. Android (Chrome): tap the icon left of the address, then Permissions, Location, Allow.",آيفون (سفاري): اضغط aA في شريط العنوان، ثم إعدادات الموقع، الموقع، سماح. أندرويد (كروم): اضغط الأيقونة يسار العنوان، ثم الأذونات، الموقع، سماح.
 Add this phone to your account.,أضف هذا الهاتف إلى حسابك.
 Phone punching is not switched on.,تسجيل الحضور بالهاتف غير مفعّل.

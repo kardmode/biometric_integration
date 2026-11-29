@@ -62,7 +62,7 @@ counsel read it before it goes to staff.
 | Sent for review | Outside the allowed area, or something looked odd. | HR decides (section 4). |
 | Not recorded: too imprecise | GPS was not accurate enough. | Move to an open spot and try again. |
 | Location is blocked | They refused location. | Phone settings, allow location for the site. |
-| Location not working? Send a request | GPS fails at that spot (basement, store). | They give a reason and confirm with their passkey; HR decides. |
+| Location not working? Send a request | The phone tried but could not get a good fix (basement, store, weak signal). Not offered when the employee has simply blocked location: they must allow it. | They give a reason and confirm with their passkey; HR decides. |
 | We could not verify this phone | Passkey missing, disabled or used twice. | Ask HR to check the phone's passkey. |
 
 They can tap **My recent punches** to see what happened to each punch. Tell them to report any punch
