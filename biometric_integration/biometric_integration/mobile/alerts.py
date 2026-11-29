@@ -56,6 +56,8 @@ def notify_pending(doc):
             where = "GPS not working"
         elif "shared_phone" in flags:
             where = "same phone as another employee"
+        elif "desktop_browser" in flags:
+            where = "computer browser"
         else:
             where = f"{round(doc.distance_m or 0)} m from {doc.site}" if doc.site else "no matching site"
         subject = _("Phone punch needs review: {0}, {1}").format(employee_name, where)

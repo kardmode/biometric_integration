@@ -75,6 +75,8 @@ This punch needs a quick check.,يحتاج هذا التسجيل إلى مراج
 Sent to HR for review. {0},أُرسل إلى الموارد البشرية للمراجعة. {0}
 Your punch was saved but the attendance entry could not be created. HR has been told.,تم حفظ تسجيلك لكن تعذّر إنشاء قيد الحضور. تم إبلاغ الموارد البشرية.
 "You already punched a moment ago, so this one was not counted again.",لقد سجّلت حضورك للتو، لذلك لم يُحتسب هذا مرة أخرى.
+Please use your phone to punch.,يرجى استخدام هاتفك لتسجيل الحضور.
+Please use your phone to open doors.,يرجى استخدام هاتفك لفتح الأبواب.
 Punch recorded.,تم تسجيل الحضور.
 Punch requests without GPS are not allowed. Ask HR.,طلبات التسجيل بدون موقع غير مسموحة. اسأل الموارد البشرية.
 Please say briefly why GPS did not work.,يرجى ذكر سبب عدم عمل الموقع باختصار.

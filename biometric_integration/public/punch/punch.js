@@ -97,6 +97,11 @@
 			},
 		};
 	}
+	// What this browser says about itself, so the server can tell a phone from a laptop.
+	const deviceHint = () => ({
+		touch_points: navigator.maxTouchPoints || 0,
+		ua_mobile: navigator.userAgentData && typeof navigator.userAgentData.mobile === "boolean" ? navigator.userAgentData.mobile : null,
+	});
 	const requestOptions = (o) => Object.assign({}, o, { challenge: b64uToBuf(o.challenge), allowCredentials: [] });
 
 	// Ask the browser up front whether location is already blocked, so nobody unlocks their phone for nothing.
@@ -191,7 +196,7 @@
 				const res = await call("punch_submit", {
 					credential: JSON.stringify(assertionPayload(cred)),
 					latitude: pos.coords.latitude, longitude: pos.coords.longitude, accuracy: pos.coords.accuracy,
-					client_time: new Date().toISOString(),
+					client_time: new Date().toISOString(), ...deviceHint(),
 				});
 				if (res.ok) showResult("ok", res.employee_name ? t("Welcome, {0}", res.employee_name) : t("Done"), res.message);
 				else if (res.status === "Pending Review") showResult("review", t("Sent for review"), res.message);
@@ -218,7 +223,7 @@
 			if (!o) { send.disabled = true; punchSlot.fetch(); return; }
 			send.disabled = true;
 			navigator.credentials.get({ publicKey: requestOptions(o) }).then(async (cred) => {
-				const res = await call("punch_request", { credential: JSON.stringify(assertionPayload(cred)), reason: reason, client_time: new Date().toISOString() });
+				const res = await call("punch_request", { credential: JSON.stringify(assertionPayload(cred)), reason: reason, client_time: new Date().toISOString(), ...deviceHint() });
 				if (res.status === "Pending Review") showResult("review", t("Request sent"), res.message);
 				else showResult("bad", t("Not recorded"), res.message);
 			}).catch(() => { send.disabled = false; punchSlot.fetch(); });
@@ -294,7 +299,7 @@
 				const res = await call("door_unlock", {
 					credential: JSON.stringify(assertionPayload(cred)),
 					latitude: pos.coords.latitude, longitude: pos.coords.longitude, accuracy: pos.coords.accuracy,
-					client_time: new Date().toISOString(),
+					client_time: new Date().toISOString(), ...deviceHint(),
 				});
 				if (res.ok) showResult("ok", t("Door open"), res.message);
 				else showResult("bad", t("Door not opened"), res.message);

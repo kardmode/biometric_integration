@@ -118,7 +118,12 @@ def _check_employee(employee):
     return row
 
 
-def submit(credential, latitude, longitude, accuracy, client_time=None, ip=None, user_agent=None):
+def desktop_action():
+    """What to do with a punch from a computer's browser: Send to review, Allow or Refuse."""
+    return config.get_setting("desktop_browser_action", "Send to review")
+
+
+def submit(credential, latitude, longitude, accuracy, client_time=None, ip=None, user_agent=None, touch_points=None, ua_mobile=None):
     """
     Handle one punch attempt. Returns a dict for the phone, or raises MobilePunchError for a
     refusal that is not worth a record (could not verify the passkey).
@@ -138,6 +143,8 @@ def submit(credential, latitude, longitude, accuracy, client_time=None, ip=None,
     sites = allowed_sites(employee)
     site, distance = geo.nearest_site(lat, lng, sites)
 
+    desktop = geo.is_desktop_browser(user_agent, *geo.parse_device_hints(touch_points, ua_mobile))
+    action = desktop_action()
     prev = _last_fix(employee)
     flags = geo.collect_flags(
         first_use=not passkey.last_used,
@@ -147,6 +154,7 @@ def submit(credential, latitude, longitude, accuracy, client_time=None, ip=None,
         max_speed_kmh=int(config.get_setting("max_speed_kmh", 150)) or 150,
         sign_count_regressed=regressed,
         shared_phone=_same_phone_as_another_employee(employee, lat, lng, ip, user_agent),
+        desktop_browser=desktop,
     )
 
     record = {
@@ -168,6 +176,8 @@ def submit(credential, latitude, longitude, accuracy, client_time=None, ip=None,
         updates["flagged"] = 1
     frappe.db.set_value("Employee Passkey", passkey.name, updates, update_modified=False)
 
+    if desktop and action == "Refuse":
+        return _save(record, "Rejected", flags, _("Please use your phone to punch."))
     if not site:
         return _save(record, "Rejected", flags + ["no_site"], _("You are not set up to punch at any site. Ask HR."))
     record.update(site=site.name, distance_m=round(distance, 1), within_fence=1 if distance <= site.radius_m else 0)
@@ -180,7 +190,12 @@ def submit(credential, latitude, longitude, accuracy, client_time=None, ip=None,
             _("Your location is too imprecise (about {0} m). Move to an open area and try again.").format(round(acc)),
         )
 
-    status = geo.decide_status(bool(record["within_fence"]), site.out_of_fence_action, flags)
+    status = geo.decide_status(
+        bool(record["within_fence"]),
+        site.out_of_fence_action,
+        flags,
+        extra_blocking=("desktop_browser",) if action == "Send to review" else (),
+    )
     if status == "Rejected":
         return _save(
             record,
@@ -271,7 +286,7 @@ def recent_history(credential):
     }
 
 
-def request_without_gps(credential, reason, client_time=None, ip=None, user_agent=None):
+def request_without_gps(credential, reason, client_time=None, ip=None, user_agent=None, touch_points=None, ua_mobile=None):
     """
     GPS is not working: the employee still proves the phone with the passkey and says why. The request is
     saved as Pending Review for HR; nothing is accepted automatically.
@@ -303,6 +318,8 @@ def request_without_gps(credential, reason, client_time=None, ip=None, user_agen
         raise config.MobilePunchError(_("You have sent the most requests allowed today. Ask HR."))
 
     flags = ["no_gps"]
+    if geo.is_desktop_browser(user_agent, *geo.parse_device_hints(touch_points, ua_mobile)):
+        flags.append("desktop_browser")
     if not passkey.last_used:
         flags.append("new_device")
     if regressed:

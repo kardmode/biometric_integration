@@ -313,3 +313,21 @@ Built on the dev bench with the tests in `tests/mobile_checks.py` (60 site check
   message means, pilot checklist).
 - **Not built**: per-language HR-facing alerts (they stay English), translations of the desk forms
   (Frappe's own Employee and Attendance screens already follow each user's language).
+
+## 17. Computers and spoofed locations (2026-11-29)
+
+A VPN does not move the GPS fix (the fence never uses the IP address, and an IP-based position fails the
+accuracy limit), but a laptop with its browser tools set to a fake position, or a phone passkey used on a
+laptop, can fake location far more easily than a phone. So:
+
+- **Flag `desktop_browser`** when the browser identifies itself as a computer. Mobile Punch Settings >
+  **When the Browser Looks Like a Computer**: *Send to review* (default), *Allow* (flag recorded only) or
+  *Refuse* (asks the employee to use their phone). **Phone door unlock is refused from a computer unless
+  this is Allow.** A request without GPS from a computer is recorded with both flags.
+- Detection (`geo.is_desktop_browser`): mobile or tablet tokens in the browser name, the browser's own
+  mobile hint, and a Mac-looking browser with a touch screen (an iPad asking for the desktop site) count as
+  a phone or tablet. Touch alone is not trusted, because touch-screen Windows laptops exist. An unknown
+  browser is not guessed at.
+- **Limit:** the browser can say it is a phone. This raises the bar; it does not close the gap. Only a
+  native app (mock-location detection, Play Integrity / App Attest) does.
+- Testing from your own laptop now goes to review. Set the option to Allow for the pilot if that is a problem.

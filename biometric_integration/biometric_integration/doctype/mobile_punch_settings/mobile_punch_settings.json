@@ -22,7 +22,9 @@
   "door_digest_section",
   "door_digest_enabled",
   "door_quiet_from_hour",
-  "door_quiet_to_hour"
+  "door_quiet_to_hour",
+  "device_section",
+  "desktop_browser_action"
  ],
  "fields": [
   {
@@ -136,6 +138,19 @@
    "fieldtype": "Int",
    "default": "5",
    "label": "Quiet Hours Until (hour, 0 to 23)"
+  },
+  {
+   "fieldname": "device_section",
+   "fieldtype": "Section Break",
+   "label": "Punching from a Computer"
+  },
+  {
+   "fieldname": "desktop_browser_action",
+   "fieldtype": "Select",
+   "label": "When the Browser Looks Like a Computer",
+   "options": "Send to review\nAllow\nRefuse",
+   "default": "Send to review",
+   "description": "A laptop or desktop can fake its location far more easily than a phone. Send to review holds the punch for HR; Refuse asks the employee to use their phone. Phone door unlock is refused unless this is Allow. The browser can be made to say it is a phone, so this raises the bar rather than closing the gap."
   }
  ],
  "index_web_pages_for_search": 0,

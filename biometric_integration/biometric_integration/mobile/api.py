@@ -28,6 +28,11 @@ def _use_language():
     return lang if lang in config.LANGUAGES else "en"
 
 
+def _device():
+    """What the phone's script says about itself: touch points and the browser's mobile hint."""
+    return {"touch_points": frappe.form_dict.get("touch_points"), "ua_mobile": frappe.form_dict.get("ua_mobile")}
+
+
 def _guarded(func, *args, **kwargs):
     """Run a flow, turning a refusal into a plain ``{"ok": False, "message"}`` reply."""
     _use_language()
@@ -134,6 +139,7 @@ def punch_submit(credential, latitude, longitude, accuracy, client_time=None):
             client_time=client_time,
             ip=getattr(frappe.local, "request_ip", None),
             user_agent=request.headers.get("User-Agent") if request else None,
+            **_device(),
         )
     )
 
@@ -161,6 +167,7 @@ def punch_request(credential, reason, client_time=None):
             client_time=client_time,
             ip=getattr(frappe.local, "request_ip", None),
             user_agent=request.headers.get("User-Agent") if request else None,
+            **_device(),
         )
     )
 
@@ -177,6 +184,7 @@ def door_options():
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 @rate_limit(key="mobile_door_unlock", limit=120, seconds=60)
 def door_unlock(credential, latitude, longitude, accuracy, client_time=None):
+    request = getattr(frappe.local, "request", None)
     return _guarded(
         lambda: door.unlock(
             _credential(credential),
@@ -185,6 +193,8 @@ def door_unlock(credential, latitude, longitude, accuracy, client_time=None):
             accuracy,
             client_time=client_time,
             ip=getattr(frappe.local, "request_ip", None),
+            user_agent=request.headers.get("User-Agent") if request else None,
+            **_device(),
         )
     )
 

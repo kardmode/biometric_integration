@@ -95,7 +95,7 @@ def shift_allows(device, employee, when=None):
     return False, reason
 
 
-def unlock(credential, latitude, longitude, accuracy, client_time=None, ip=None):
+def unlock(credential, latitude, longitude, accuracy, client_time=None, ip=None, user_agent=None, touch_points=None, ua_mobile=None):
     """Handle one phone unlock. Returns a dict for the phone; raises MobilePunchError for a refusal."""
     if not is_enabled():
         raise config.MobilePunchError(_("Opening doors from a phone is not switched on."))
@@ -114,6 +114,8 @@ def unlock(credential, latitude, longitude, accuracy, client_time=None, ip=None)
         raise config.MobilePunchError(config.GENERIC_FAILURE)
 
     emp = punch._check_employee(passkey.employee)
+    if geo.is_desktop_browser(user_agent, *geo.parse_device_hints(touch_points, ua_mobile)) and punch.desktop_action() != "Allow":
+        raise config.MobilePunchError(_("Please use your phone to open doors."))
     if abs(geo.clock_skew_seconds(punch._client_time(client_time), now) or 0) > geo.CLOCK_SKEW_SECONDS:
         raise config.MobilePunchError(_("Your phone's clock is wrong. Set it to automatic and try again."))
 

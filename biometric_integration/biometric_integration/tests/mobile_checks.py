@@ -702,17 +702,17 @@ class TestExtras(MobileCase):
     def test_one_phone_punching_for_two_people_is_held_for_review(self):
         second_auth = SoftAuthenticator(seed="buddy")
         self.enrol_phone(self.emps[1].name, second_auth)
-        first = punch.submit(self.assertion(), LAT, LNG, 9, ip="10.0.0.5", user_agent="UA-1")
+        first = punch.submit(self.assertion(), LAT, LNG, 9, ip="10.0.0.5", user_agent="Mobile Safari UA-1")
         self.assertEqual(first["status"], "Accepted")
         options = punch.issue_options()
         assertion = second_auth.assertion(challenge_b64=options["challenge"], rp_id=RP, origin=ORIGIN, sign_count=1)
-        second = punch.submit(assertion, LAT, LNG, 9, ip="10.0.0.5", user_agent="UA-1")
+        second = punch.submit(assertion, LAT, LNG, 9, ip="10.0.0.5", user_agent="Mobile Safari UA-1")
         self.assertEqual(second["status"], "Pending Review")
         self.assertIn("shared_phone", frappe.db.get_value("Mobile Punch", second["punch"], "flags_text"))
         # a different fix, even next to the first, is a different phone
         options = punch.issue_options()
         assertion = second_auth.assertion(challenge_b64=options["challenge"], rp_id=RP, origin=ORIGIN, sign_count=2)
-        third = punch.submit(assertion, LAT + 0.00002, LNG, 9, ip="10.0.0.5", user_agent="UA-1")
+        third = punch.submit(assertion, LAT + 0.00002, LNG, 9, ip="10.0.0.5", user_agent="Mobile Safari UA-1")
         self.assertNotIn("shared_phone", frappe.db.get_value("Mobile Punch", third["punch"], "flags_text") or "")
 
     def test_shared_phone_is_a_blocking_flag_and_pure_flag_logic(self):
@@ -934,6 +934,109 @@ class TestTimezones(MobileCase):
         self.assertEqual(device.name, pulse.call_args[0][0].name)
 
 
+class TestDesktopAgents:
+    IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+    WINDOWS = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+    MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
+
+
+class TestDesktop(MobileCase):
+    """A computer's browser can fake a location far more easily than a phone."""
+
+    IPHONE = TestDesktopAgents.IPHONE
+    WINDOWS = TestDesktopAgents.WINDOWS
+    MAC = TestDesktopAgents.MAC
+
+    def punch_as(self, agent, **kw):
+        self.counter += 1
+        options = punch.issue_options()
+        assertion = self.auth.assertion(challenge_b64=options["challenge"], rp_id=RP, origin=ORIGIN, sign_count=self.counter)
+        return punch.submit(assertion, LAT, LNG, 9, user_agent=agent, **kw)
+
+    def flags(self, result):
+        return frappe.db.get_value("Mobile Punch", result["punch"], "flags_text") or ""
+
+    def test_default_sends_a_computer_to_review_and_a_phone_through(self):
+        phone = self.punch_as(self.IPHONE)
+        self.assertEqual(phone["status"], "Accepted")
+        self.assertNotIn("desktop_browser", self.flags(phone))
+        frappe.db.set_value("Mobile Punch", phone["punch"], "server_time", frappe.utils.add_to_date(now_datetime(), minutes=-30))
+        computer = self.punch_as(self.WINDOWS)
+        self.assertEqual(computer["status"], "Pending Review")
+        self.assertIn("desktop_browser", self.flags(computer))
+
+    def test_allow_records_the_flag_but_accepts(self):
+        frappe.db.set_single_value(config.SETTINGS, "desktop_browser_action", "Allow")
+        result = self.punch_as(self.WINDOWS)
+        self.assertEqual(result["status"], "Accepted")
+        self.assertIn("desktop_browser", self.flags(result))
+
+    def test_refuse_asks_for_the_phone_and_creates_no_checkin(self):
+        frappe.db.set_single_value(config.SETTINGS, "desktop_browser_action", "Refuse")
+        result = self.punch_as(self.WINDOWS)
+        self.assertEqual(result["status"], "Rejected")
+        self.assertIn("phone", result["message"])
+        self.assertEqual(self.checkins(), [])
+
+    def test_unknown_browser_and_the_mobile_hint(self):
+        self.assertNotIn("desktop_browser", self.flags(self.punch_as(None)))
+        frappe.db.set_value("Mobile Punch", frappe.get_all("Mobile Punch", pluck="name")[0], "server_time", frappe.utils.add_to_date(now_datetime(), minutes=-30))
+        hinted = self.punch_as(self.WINDOWS, ua_mobile="true")
+        self.assertNotIn("desktop_browser", self.flags(hinted))
+
+    def test_an_ipad_in_desktop_mode_passes_with_touch_but_a_mac_does_not(self):
+        self.assertNotIn("desktop_browser", self.flags(self.punch_as(self.MAC, touch_points="5")))
+        frappe.db.sql("update `tabMobile Punch` set server_time = %s", frappe.utils.add_to_date(now_datetime(), minutes=-30))
+        self.assertIn("desktop_browser", self.flags(self.punch_as(self.MAC, touch_points="0")))
+
+    def test_a_request_without_gps_from_a_computer_records_both_flags(self):
+        result = punch.request_without_gps(self.assertion(), "No signal in the store", user_agent=self.WINDOWS)
+        self.assertIn("no_gps", self.flags(result))
+        self.assertIn("desktop_browser", self.flags(result))
+
+    def test_the_default_action_when_settings_were_never_saved(self):
+        frappe.db.sql("delete from `tabSingles` where doctype = %s", config.SETTINGS)
+        self.assertEqual(punch.desktop_action(), "Send to review")
+
+    def test_the_page_script_sends_its_hints_through_the_endpoint(self):
+        frappe.form_dict.touch_points = "5"
+        frappe.form_dict.ua_mobile = "true"
+        self.addCleanup(frappe.form_dict.pop, "touch_points", None)
+        self.addCleanup(frappe.form_dict.pop, "ua_mobile", None)
+        self.assertEqual(api._device(), {"touch_points": "5", "ua_mobile": "true"})
+
+    def test_doors_are_refused_from_a_computer_unless_allowed(self):
+        frappe.db.set_single_value(config.SETTINGS, "door_unlock_enabled", 1)
+        self.make_device(
+            "ZZ Desk Gate",
+            allow_phone_unlock=1,
+            phone_unlock_label="ZZ Desk Gate",
+            phone_unlock_latitude=LAT,
+            phone_unlock_longitude=LNG,
+            phone_unlock_radius_m=30,
+            phone_unlock_max_accuracy_m=30,
+        )
+
+        def attempt(agent):
+            options = door.issue_options()
+            self.counter += 1
+            assertion = self.auth.assertion(challenge_b64=options["challenge"], rp_id=RP, origin=ORIGIN, sign_count=self.counter)
+            return door.unlock(assertion, LAT, LNG, 8, user_agent=agent)
+
+        with mock.patch(
+            "biometric_integration.biometric_integration.doctype.biometric_device.biometric_device.BiometricDevice._pulse_relay",
+            autospec=True,
+        ) as pulse:
+            with self.assertRaises(config.MobilePunchError) as ctx:
+                attempt(self.WINDOWS)
+            self.assertIn("phone", str(ctx.exception))
+            self.assertEqual(pulse.call_count, 0)
+            self.assertTrue(attempt(self.IPHONE)["ok"])
+            frappe.db.set_single_value(config.SETTINGS, "desktop_browser_action", "Allow")
+            self.assertTrue(attempt(self.WINDOWS)["ok"])
+            self.assertEqual(pulse.call_count, 2)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("site")
@@ -947,7 +1050,7 @@ def main():
     frappe.db.commit = _refuse_commit
     try:
         suite = unittest.TestSuite()
-        for case in (TestEnrolment, TestPunch, TestMaintenanceAndEndpoints, TestDoor, TestReportAndForms, TestAlerts, TestExtras, TestLanguages, TestTimezones):
+        for case in (TestEnrolment, TestPunch, TestMaintenanceAndEndpoints, TestDoor, TestReportAndForms, TestAlerts, TestExtras, TestLanguages, TestTimezones, TestDesktop):
             for t in unittest.defaultTestLoader.loadTestsFromTestCase(case):
                 if not args.pattern or args.pattern.lower() in t.id().lower():
                     suite.addTest(t)

@@ -94,6 +94,7 @@ def collect_flags(
     max_speed_kmh=150,
     sign_count_regressed=False,
     shared_phone=False,
+    desktop_browser=False,
 ):
     """Return the ordered list of flag names for a punch."""
     flags = []
@@ -109,6 +110,8 @@ def collect_flags(
         flags.append("sign_count_regression")
     if shared_phone:
         flags.append("shared_phone")
+    if desktop_browser:
+        flags.append("desktop_browser")
     return flags
 
 
@@ -123,10 +126,43 @@ def same_spot(a, b, places=5):
     return round(a[0], places) == round(b[0], places) and round(a[1], places) == round(b[1], places)
 
 
-def decide_status(within_fence, out_of_fence_action, flags):
+def decide_status(within_fence, out_of_fence_action, flags, extra_blocking=()):
     """Return "Accepted", "Pending Review" or "Rejected" (accuracy is handled by the caller)."""
     if not within_fence and out_of_fence_action == "Reject":
         return "Rejected"
-    if not within_fence or has_blocking_flag(flags):
+    if not within_fence or has_blocking_flag(flags) or any(f in extra_blocking for f in flags):
         return "Pending Review"
     return "Accepted"
+
+
+MOBILE_TOKENS = ("mobile", "android", "iphone", "ipad", "ipod", "windows phone", "opera mini")
+
+
+def parse_device_hints(touch_points, ua_mobile):
+    """Coerce what the phone's script sent into (int or None, bool or None)."""
+    try:
+        touch = int(touch_points) if touch_points not in (None, "", "null") else None
+    except (TypeError, ValueError):
+        touch = None
+    if isinstance(ua_mobile, str):
+        ua_mobile = {"true": True, "1": True, "false": False, "0": False}.get(ua_mobile.strip().lower())
+    return touch, (ua_mobile if isinstance(ua_mobile, bool) else None)
+
+
+def is_desktop_browser(user_agent, touch_points=None, ua_mobile=None):
+    """
+    True when the browser identifies itself as a laptop or desktop. An unknown browser is not guessed at.
+    A Mac-looking browser that has a touch screen is an iPad asking for the desktop site, so it counts
+    as a phone or tablet; a touch-screen Windows laptop does not, so touch alone is not trusted.
+    The browser can lie about all of this: it raises the bar, it does not close the gap.
+    """
+    if ua_mobile is True:
+        return False
+    agent = (user_agent or "").lower()
+    if not agent:
+        return False
+    if any(token in agent for token in MOBILE_TOKENS):
+        return False
+    if "macintosh" in agent and (touch_points or 0) >= 2:
+        return False
+    return True

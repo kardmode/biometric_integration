@@ -72,5 +72,48 @@ class TestGeo(unittest.TestCase):
         self.assertEqual(geo.decide_status(False, "Reject", []), "Rejected")
 
 
+class TestDesktopDetection(unittest.TestCase):
+    IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+    ANDROID = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
+    ANDROID_TABLET = "Mozilla/5.0 (Linux; Android 13; SM-X700) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+    WINDOWS = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+    MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
+    LINUX = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+
+    def test_phones_and_tablets_are_not_desktops(self):
+        for agent in (self.IPHONE, self.ANDROID, self.ANDROID_TABLET):
+            self.assertFalse(geo.is_desktop_browser(agent), agent)
+
+    def test_computers_are_desktops(self):
+        for agent in (self.WINDOWS, self.MAC, self.LINUX):
+            self.assertTrue(geo.is_desktop_browser(agent), agent)
+
+    def test_unknown_browser_is_not_guessed_at(self):
+        self.assertFalse(geo.is_desktop_browser(None))
+        self.assertFalse(geo.is_desktop_browser(""))
+
+    def test_an_ipad_asking_for_the_desktop_site_is_a_tablet_but_a_touch_laptop_is_still_a_computer(self):
+        self.assertFalse(geo.is_desktop_browser(self.MAC, touch_points=5))
+        self.assertTrue(geo.is_desktop_browser(self.MAC, touch_points=0))
+        self.assertTrue(geo.is_desktop_browser(self.WINDOWS, touch_points=10))  # touch-screen Windows laptop
+
+    def test_the_browsers_own_mobile_hint_wins(self):
+        self.assertFalse(geo.is_desktop_browser(self.WINDOWS, ua_mobile=True))
+        self.assertTrue(geo.is_desktop_browser(self.WINDOWS, ua_mobile=False))
+
+    def test_hints_are_coerced_safely(self):
+        self.assertEqual(geo.parse_device_hints("5", "true"), (5, True))
+        self.assertEqual(geo.parse_device_hints(None, None), (None, None))
+        self.assertEqual(geo.parse_device_hints("x", "maybe"), (None, None))
+        self.assertEqual(geo.parse_device_hints(0, False), (0, False))
+
+    def test_the_flag_is_recorded_and_only_blocks_when_asked(self):
+        self.assertIn("desktop_browser", geo.collect_flags(desktop_browser=True))
+        flags = ["desktop_browser"]
+        self.assertEqual(geo.decide_status(True, "Review", flags), "Accepted")
+        self.assertEqual(geo.decide_status(True, "Review", flags, extra_blocking=("desktop_browser",)), "Pending Review")
+        self.assertEqual(geo.decide_status(True, "Review", [], extra_blocking=("desktop_browser",)), "Accepted")
+
+
 if __name__ == "__main__":
     unittest.main()

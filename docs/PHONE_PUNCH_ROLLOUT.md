@@ -75,6 +75,7 @@ they did not make.
 - Open the Mobile Punch, check the map link and the employee's reason, then **Approve** (creates the
   Employee Checkin at the original time) or **Reject**. Add a note; the employee is told.
 - **Mobile Punch Summary** report: one row per employee or per employee and day, with flags.
+- Punches from a laptop or desktop browser are held for review (flag `desktop_browser`); change this in Mobile Punch Settings under *When the Browser Looks Like a Computer*. Phone doors refuse computers.
 - Flags worth a look: `shared_phone` (one phone used for two people), `impossible_travel`,
   `sign_count_regression` (a cloned passkey), `new_device`, `no_gps`.
 - **Lost or stolen phone**: Employee > Biometric Access > **Revoke All Phones**, then issue a new link.
