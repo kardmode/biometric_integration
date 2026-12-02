@@ -4,12 +4,15 @@
 """Punching from a phone: verify the passkey, check the fence, record the attempt, create the checkin."""
 
 import frappe
+from biometric_integration.biometric_integration import activity
 from frappe import _
 from frappe.utils import add_to_date, get_datetime, now_datetime
 
 from biometric_integration.biometric_integration.checkin_utils import record_checkin
 from biometric_integration.biometric_integration.mobile import alerts, config, geo
 
+# Flags that suggest something other than a person standing a little too far away.
+SUSPICIOUS_FLAGS = ("impossible_travel", "shared_phone", "sign_count_regression", "desktop_browser")
 SITE_FIELDS = ["name", "latitude", "longitude", "radius_m", "max_accuracy_m", "out_of_fence_action"]
 
 
@@ -108,7 +111,18 @@ def _verify_assertion(credential, purpose="punch"):
         )
     except engine.EngineError:
         raise config.MobilePunchError(config.GENERIC_FAILURE)
-    return passkey, new_count, engine.sign_count_regressed(passkey.sign_count or 0, new_count)
+    regressed = engine.sign_count_regressed(passkey.sign_count or 0, new_count)
+    if regressed:
+        activity.security(
+            "Phone Punching",
+            "Passkey counter went backwards (possible cloned passkey)",
+            message=f"Stored {passkey.sign_count}, received {new_count}.",
+            severity="Error",
+            employee=passkey.employee,
+            reference_doctype="Employee Passkey",
+            reference_name=passkey.name,
+        )
+    return passkey, new_count, regressed
 
 
 def _check_employee(employee):
@@ -365,6 +379,17 @@ def _save(record, status, flags, message, emp=None):
     doc.insert(ignore_permissions=True)
     if status == "Pending Review":
         alerts.notify_pending(doc)
+        suspicious = [f for f in flags if f in SUSPICIOUS_FLAGS]
+        if suspicious:
+            activity.security(
+                "Phone Punching",
+                f"Punch held for review: {', '.join(suspicious)}",
+                message=f"Flags: {', '.join(flags)}",
+                severity="Warning",
+                employee=doc.employee,
+                reference_doctype="Mobile Punch",
+                reference_name=doc.name,
+            )
     result = {
         "ok": status == "Accepted",
         "status": status,
@@ -394,6 +419,7 @@ def create_checkin(doc):
         device_id=f"Mobile: {doc.site}" if doc.site else "Mobile",
         cooldown_minutes=window,
         employee={"name": doc.employee},
+        source="Mobile",
     )
     if result["status"] == "created":
         frappe.db.set_value(
@@ -407,7 +433,7 @@ def create_checkin(doc):
     duplicate = result["status"] == "duplicate"
     if result["status"] not in ("created", "duplicate"):
         message = _("Your punch was saved but the attendance entry could not be created. HR has been told.")
-        frappe.log_error(title="Mobile punch checkin failed", message=f"{doc.name}: {result}")
+        activity.problem("Phone Punching", "Mobile punch checkin failed", error=f"{doc.name}: {result}", employee=doc.employee, reference_doctype="Mobile Punch", reference_name=doc.name)
     elif duplicate:
         message = _("You already punched a moment ago, so this one was not counted again.")
     else:

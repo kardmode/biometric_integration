@@ -15,6 +15,7 @@ import hmac
 import json
 
 import frappe
+from biometric_integration.biometric_integration import activity
 from frappe.utils import add_days, add_to_date, now_datetime
 
 from biometric_integration.biometric_integration.access_log import log_door_event
@@ -130,9 +131,12 @@ def enqueue_event(log_name):
             enqueue_after_commit=True,
         )
     except Exception:
-        frappe.log_error(
-            title="Biometric event could not be queued",
-            message=f"{log_name}\n{frappe.get_traceback()}",
+        activity.problem(
+            "Events",
+            "Biometric event could not be queued",
+            error=f"{log_name}\n{frappe.get_traceback()}",
+            reference_doctype=EVENT_LOG,
+            reference_name=log_name,
         )
         process_event(log_name)
 
@@ -207,6 +211,7 @@ def _handle_event(ev, device):
                 device_id=dev_name,
                 cooldown_minutes=device.get("punch_cooldown_minutes") or 5,
                 employee=emp,
+                source="Biometric Device",
             )
             notes.append(res["message"])
             if res["status"] == "created":
@@ -272,7 +277,14 @@ def process_event(log_name):
             },
             update_modified=False,
         )
-        frappe.log_error(title="Biometric event processing failed", message=f"{log_name}\n{frappe.get_traceback()}")
+        activity.problem(
+            "Events",
+            "Biometric event processing failed",
+            error=f"{log_name}\n{frappe.get_traceback()}",
+            device=log.device,
+            reference_doctype=EVENT_LOG,
+            reference_name=log_name,
+        )
 
 
 def retry_pending_events():
@@ -295,8 +307,14 @@ def retry_pending_events():
 
 
 def purge_old_events():
-    """Daily: delete finished events older than the retention period; keep Errors for review."""
-    cutoff = add_days(now_datetime(), -RETENTION_DAYS)
+    """
+    Daily: delete finished events older than the retention setting (Biometric Log Settings, 90 days by
+    default, 0 keeps everything); keep Errors for review.
+    """
+    days = int(activity.get_setting("event_log_days", RETENTION_DAYS))
+    if days <= 0:
+        return
+    cutoff = add_days(now_datetime(), -days)
     frappe.db.delete(
         EVENT_LOG,
         {"creation": ["<", cutoff], "status": ["in", ["Processed", "Duplicate", "Skipped"]]},

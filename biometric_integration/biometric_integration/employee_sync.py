@@ -4,6 +4,7 @@
 import re
 import json
 import frappe
+from biometric_integration.biometric_integration import activity
 from frappe import _
 from frappe.utils import now_datetime
 from biometric_integration.biometric_integration.hikvision_isapi import (
@@ -41,7 +42,7 @@ def get_employee_face_bytes(employee_doc_or_dict):
             with open(file_path, "rb") as f:
                 return f.read()
     except Exception as e:
-        frappe.log_error(f"Error reading face image: {e}", "Biometric Integration")
+        activity.problem("Sync", "Could not read the stored face image", error=f"{e}\n{frappe.get_traceback()}", employee=employee_doc_or_dict.get("name"))
     return None
 
 
@@ -529,13 +530,13 @@ def on_employee_update(doc, method):
         try:
             remove_employee_from_devices(doc.name)
         except Exception as e:
-            frappe.log_error(f"Failed to auto-revoke biometric access for {doc.name}: {str(e)}", "Biometric Integration")
+            activity.problem("Sync", "Could not remove device access for a suspended employee", error=f"{e}\n{frappe.get_traceback()}", employee=doc.name)
     elif doc.status == "Active" and not doc.get("custom_biometric_exempt"):
         # If card, PIN, or attendance ID changed, push updates
         try:
             sync_employee_to_devices(doc.name)
         except Exception as e:
-            frappe.log_error(f"Failed to auto-sync biometric access for {doc.name}: {str(e)}", "Biometric Integration")
+            activity.problem("Sync", "Could not update device access for an employee", error=f"{e}\n{frappe.get_traceback()}", employee=doc.name)
 
 
 def revoke_departed_employees(leeway_days=1):
@@ -594,7 +595,7 @@ def revoke_departed_employees(leeway_days=1):
                 remove_employee_from_devices(emp.name)
                 revoked_count += 1
             except Exception as e:
-                frappe.log_error(f"Daily scheduler failed to revoke departed employee {emp.name}: {e}", "Biometric Integration")
+                activity.problem("Sync", "Could not remove device access for a departed employee", error=f"{e}\n{frappe.get_traceback()}", employee=emp.name)
 
     if revoked_count > 0:
         frappe.logger("biometric_integration").info(f"Daily cleanup revoked {revoked_count} departed employee(s) past relieving leeway.")
@@ -610,7 +611,7 @@ def on_employee_trash(doc, method):
     try:
         remove_employee_from_devices(doc.name)
     except Exception as e:
-        frappe.log_error(f"Failed to delete biometric access on employee trash {doc.name}: {str(e)}", "Biometric Integration")
+        activity.problem("Sync", "Could not remove device access when an employee was deleted", error=f"{e}\n{frappe.get_traceback()}", employee=doc.name)
 
 
 def validate_employee_access_roles(doc, method=None):

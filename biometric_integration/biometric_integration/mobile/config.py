@@ -83,31 +83,43 @@ class MobilePunchError(Exception):
     """A refusal whose message is safe to show to the person using the phone."""
 
 
-def get_setting(fieldname, default):
+# Singles whose documented defaults are filled in after every migrate.
+SINGLES_WITH_DEFAULTS = (SETTINGS, "Biometric Log Settings")
+
+
+def get_single_setting(doctype, fieldname, default):
     """
-    A Mobile Punch Settings value, or ``default`` while the page has never been saved. Frappe does not
-    apply field defaults to a Single that has no stored row, and returns 0 for a missing number or tick.
+    A Single's value, or ``default`` while it has never been stored. Frappe does not apply field defaults
+    to a Single that has no stored row, and returns 0 for a missing number or tick.
     """
-    found = frappe.db.sql("select value from `tabSingles` where doctype = %s and field = %s", (SETTINGS, fieldname))
+    found = frappe.db.sql("select value from `tabSingles` where doctype = %s and field = %s", (doctype, fieldname))
     row = found[0][0] if found else None
     if row is None or row == "":
         return default
     return type(default)(frappe.utils.cint(row)) if isinstance(default, (int, bool)) else row
 
 
+def get_setting(fieldname, default):
+    """A Mobile Punch Settings value, or ``default`` while it has never been stored."""
+    return get_single_setting(SETTINGS, fieldname, default)
+
+
 def fill_missing_defaults():
     """
-    Store the documented default for every Mobile Punch Settings field that has no saved value yet.
+    Store the documented default for every field of the settings Singles that has no saved value yet.
     A Single that existed before a field was added shows the new field empty in the desk (a tick-box shows
     unticked), and the next save would store that as a deliberate choice. Runs after every migrate and only
     touches fields with no stored value, so nothing HR has set is changed.
     """
-    meta = frappe.get_meta(SETTINGS)
-    stored = {row[0] for row in frappe.db.sql("select field from `tabSingles` where doctype = %s", SETTINGS)}
-    for df in meta.fields:
-        if df.default in (None, "") or df.fieldname in stored or df.fieldtype in frappe.model.no_value_fields:
+    for doctype in SINGLES_WITH_DEFAULTS:
+        if not frappe.db.exists("DocType", doctype):
             continue
-        frappe.db.set_single_value(SETTINGS, df.fieldname, df.default)
+        meta = frappe.get_meta(doctype)
+        stored = {row[0] for row in frappe.db.sql("select field from `tabSingles` where doctype = %s", doctype)}
+        for df in meta.fields:
+            if df.default in (None, "") or df.fieldname in stored or df.fieldtype in frappe.model.no_value_fields:
+                continue
+            frappe.db.set_single_value(doctype, df.fieldname, df.default)
 
 
 def is_enabled():

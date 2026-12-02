@@ -594,7 +594,8 @@ def sync_device_attendance(device_name, from_date=None, from_time=None, to_date=
                     event_datetime,
                     log_type=log_direction,
                     device_id=device.name,
-                    cooldown_minutes=device.punch_cooldown_minutes if device.punch_cooldown_minutes is not None else 5
+                    cooldown_minutes=device.punch_cooldown_minutes if device.punch_cooldown_minutes is not None else 5,
+                    source="Biometric Device",
                 )
                 if checkin_id:
                     count += 1

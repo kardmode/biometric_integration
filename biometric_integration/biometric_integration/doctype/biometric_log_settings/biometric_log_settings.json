@@ -1,0 +1,97 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-02 09:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "retention_days",
+  "notify_hr_on_sync_problem",
+  "section_keeping",
+  "event_log_days",
+  "door_log_days",
+  "mobile_punch_days",
+  "disabled_passkey_days",
+  "enrolment_link_days"
+ ],
+ "fields": [
+  {
+   "fieldname": "retention_days",
+   "fieldtype": "Int",
+   "label": "Keep Activity Log Entries (days)",
+   "default": "365",
+   "description": "Entries older than this are deleted each night. 0 keeps everything. Problems that are not marked Resolved are always kept."
+  },
+  {
+   "fieldname": "notify_hr_on_sync_problem",
+   "fieldtype": "Check",
+   "label": "Tell HR About Sync Problems",
+   "default": "1",
+   "description": "In-app notification to every enabled HR Manager when a change could not be sent to, or removed from, a terminal (for example a leaver who may still have access)."
+  },
+  {
+   "fieldname": "section_keeping",
+   "fieldtype": "Section Break",
+   "label": "Keeping Other Records"
+  },
+  {
+   "fieldname": "event_log_days",
+   "fieldtype": "Int",
+   "label": "Keep Finished Terminal Events (days)",
+   "default": "90",
+   "description": "Biometric Event Log rows that were processed, duplicate or skipped are deleted after this many days. Rows in Error are always kept for review. 0 keeps everything."
+  },
+  {
+   "fieldname": "door_log_days",
+   "fieldtype": "Int",
+   "label": "Keep Door Access Log Entries (days)",
+   "default": "0",
+   "description": "0 keeps them forever (the current behaviour). A year (365) is a common choice."
+  },
+  {
+   "fieldname": "mobile_punch_days",
+   "fieldtype": "Int",
+   "label": "Keep Mobile Punch Records (days)",
+   "default": "0",
+   "description": "0 keeps them forever. Punches still waiting for review are always kept, and the checkins they created are kept too (they only lose the link back). GPS coordinates are blanked separately, in Mobile Punch Settings."
+  },
+  {
+   "fieldname": "disabled_passkey_days",
+   "fieldtype": "Int",
+   "label": "Delete Disabled Device Passkeys After (days)",
+   "default": "0",
+   "description": "Counted from when the passkey was last changed (disabled). 0 keeps them. Deleting removes the stored public key and consent record for a device that can no longer be used."
+  },
+  {
+   "fieldname": "enrolment_link_days",
+   "fieldtype": "Int",
+   "label": "Delete Used or Expired Enrolment Links After (days)",
+   "default": "0",
+   "description": "0 keeps them. These rows hold only a hash of the link and have no further use once used or expired."
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-12-02 09:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Biometric Integration",
+ "name": "Biometric Log Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1
+  },
+  {
+   "role": "HR Manager",
+   "read": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

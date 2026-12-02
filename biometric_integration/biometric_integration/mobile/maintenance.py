@@ -4,6 +4,7 @@
 """Passkey revocation when an employee leaves, and the GPS retention purge."""
 
 import frappe
+from biometric_integration.biometric_integration import activity
 from frappe.utils import add_to_date, now_datetime
 
 from biometric_integration.biometric_integration.mobile import config
@@ -12,7 +13,15 @@ from biometric_integration.biometric_integration.mobile import config
 def revoke_on_employee_update(doc, method=None):
     """Employee doc event: disable every passkey once the employee is no longer Active."""
     if doc.status != "Active":
+        count = frappe.db.count("Employee Passkey", {"employee": doc.name, "enabled": 1})
         disable_passkeys(doc.name)
+        if count:
+            activity.security(
+                "Phone Punching",
+                f"{count} device(s) disabled because the employee is {doc.status}",
+                severity="Info",
+                employee=doc.name,
+            )
 
 
 def disable_passkeys(employee):
@@ -25,6 +34,13 @@ def revoke_all(employee):
     """HR action for a lost or stolen phone: disable every passkey of the employee. Returns how many."""
     count = frappe.db.count("Employee Passkey", {"employee": employee, "enabled": 1})
     disable_passkeys(employee)
+    if count:
+        activity.security(
+            "Phone Punching",
+            f"All devices revoked ({count})",
+            severity="Warning",
+            employee=employee,
+        )
     return count
 
 
@@ -38,6 +54,13 @@ def revoke_inactive_passkeys():
         WHERE p.enabled = 1 AND e.status != 'Active'
         """
     )
+    disabled = frappe.db.sql("SELECT ROW_COUNT()")[0][0]
+    if disabled:
+        activity.security(
+            "Phone Punching",
+            f"Daily check disabled {disabled} device(s) of employees who are no longer Active",
+            severity="Warning",
+        )
 
 
 def purge_old_coordinates():

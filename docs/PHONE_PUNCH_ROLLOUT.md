@@ -81,6 +81,8 @@ they did not make.
 - Each employee can have up to **3 devices** by default (Mobile Punch Settings > Most Devices per Employee). At the limit, revoke one in the Phone Passkeys list before issuing a new link.
 - **Lost or stolen phone**: Employee > Biometric Access > **Revoke All Phones**, then issue a new link.
   Employees who leave or become Inactive lose their phones automatically.
+- To see where a punch came from, use the **Punch Source** column on Employee Checkin (Biometric Device, Mobile, Manual, Other), or open the linked Mobile Punch for its GPS result and flags.
+- **Something wrong?** Open the Biometric Integration workspace: **Open Problems** shows what failed and has not been dealt with, and the Activity Log shows security events and who changed which setting (see `ACTIVITY_LOG.md`).
 - Each night, punch coordinates older than the retention period (90 days) are blanked.
 
 ## 5. Pilot checklist (one week)

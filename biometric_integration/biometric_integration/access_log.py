@@ -5,6 +5,41 @@ import frappe
 from frappe.utils import now_datetime
 
 
+# Door events worth a Security entry. A plain Denied counts when we know who it was (or it came from a phone):
+# a terminal refusing an unknown face a hundred times a day would only bury the rest.
+ALARM_STATUSES = {
+    "Duress Alarm": "Error",
+    "Tamper Alarm": "Error",
+    "Door Forced Open": "Error",
+    "Blacklist Attempt": "Error",
+    "Door Held Open Alert": "Warning",
+}
+
+
+def _note_security(log, employee_name=None):
+    try:
+        severity = ALARM_STATUSES.get(log.status)
+        if not severity and log.status == "Denied" and (log.employee or log.access_method == "Mobile Passkey"):
+            severity = "Warning"
+        if not severity:
+            return
+        from biometric_integration.biometric_integration import activity
+
+        who = f" ({employee_name or log.employee_name})" if (employee_name or log.employee_name) else ""
+        activity.security(
+            "Doors",
+            f"{log.status} at {log.device}{who}",
+            message=log.details,
+            severity=severity,
+            employee=log.employee,
+            device=log.device,
+            reference_doctype="Door Access Log",
+            reference_name=log.name,
+        )
+    except Exception:
+        pass
+
+
 def log_door_event(
     device,
     status,
@@ -35,10 +70,16 @@ def log_door_event(
             "details": details,
         })
         log.insert(ignore_permissions=True)
+        _note_security(log, employee_name)
         return log.name
     except Exception:
-        frappe.log_error(
-            title="Door Access Log write failed",
-            message=f"device={device} status={status} method={access_method}\n{frappe.get_traceback()}",
+        from biometric_integration.biometric_integration import activity
+
+        activity.problem(
+            "Doors",
+            "Door Access Log write failed",
+            error=f"device={device} status={status} method={access_method}\n{frappe.get_traceback()}",
+            device=device,
+            employee=employee,
         )
         return None

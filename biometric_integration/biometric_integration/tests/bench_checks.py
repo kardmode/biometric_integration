@@ -160,7 +160,7 @@ class TestEventPipeline(BenchCase):
         res = self._run(self.ev("ZZ901", self.t0, sub=75, serial=1))
         self.assertEqual(res.status, "Processed", res)
         self.assertEqual(res.employee, self.emp.name)
-        self.assertTrue(frappe.db.exists("Employee Checkin", {"employee": self.emp.name, "device_id": "ZZ Test Door A"}))
+        self.assertTrue(frappe.db.exists("Employee Checkin", {"employee": self.emp.name, "device_id": "ZZ Test Door A", "custom_punch_source": "Biometric Device"}))
         self.assertTrue(frappe.db.exists("Door Access Log", {"device": self.dev.name, "status": "Granted", "employee": self.emp.name}))
 
     def test_second_punch_inside_cooldown_is_duplicate(self):

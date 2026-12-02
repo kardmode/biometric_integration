@@ -5,6 +5,7 @@ import json
 from collections import defaultdict
 
 import frappe
+from biometric_integration.biometric_integration import activity
 from frappe import _
 from frappe.model.document import Document
 from frappe.utils import getdate, cstr, flt, time_diff_in_seconds
@@ -266,7 +267,7 @@ def import_unis_attendance(raw_rows):
 			error_count += 1
 			err_msg = _("Error saving Attendance for {0} on {1}: {2}").format(emp_name, att_date, cstr(e))
 			messages.append(f"<span class='text-danger'><b>{err_msg}</b></span>")
-			frappe.log_error(title="UNIS Attendance Import Error", message=frappe.get_traceback())
+			activity.problem("Import", "UNIS Attendance Import Error", error=f"{err_msg}\n{frappe.get_traceback()}")
 
 		if loop_idx % 10 == 0 or loop_idx == total_groups - 1:
 			frappe.publish_realtime("import_unis_attendance", {

@@ -11,6 +11,7 @@ purge job has nothing to blank there.
 """
 
 import frappe
+from biometric_integration.biometric_integration import activity
 from frappe import _
 from frappe.utils import now_datetime
 
@@ -185,7 +186,7 @@ def unlock(credential, latitude, longitude, accuracy, client_time=None, ip=None,
     try:
         device._pulse_relay()
     except Exception:
-        frappe.log_error(title="Phone door unlock failed", message=frappe.get_traceback())
+        activity.problem("Doors", "Phone door unlock failed", device=device.name, employee=employee.name)
         log_door_event(
             device=device.name,
             status="Denied",

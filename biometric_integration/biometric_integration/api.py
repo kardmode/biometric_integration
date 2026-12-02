@@ -3,6 +3,7 @@
 
 import json
 import frappe
+from biometric_integration.biometric_integration import activity
 from frappe import _
 from frappe.utils import add_days, now_datetime, today
 from biometric_integration.biometric_integration.access_log import log_door_event
@@ -178,7 +179,7 @@ def notify_security_alarm(device_name, status, details, timestamp, employee_name
             }
         )
     except Exception:
-        frappe.log_error(title="Security alarm realtime publish failed", message=frappe.get_traceback())
+        activity.problem("Alerts", "Security alarm realtime publish failed", device=device_name)
 
     try:
         if frappe.db.table_exists("Notification Log"):
@@ -204,12 +205,14 @@ def notify_security_alarm(device_name, status, details, timestamp, employee_name
                 except Exception:
                     failed.append(user)
             if failed:
-                frappe.log_error(
-                    title="Security alarm notification failed",
-                    message=f"Could not notify: {', '.join(failed)}\n{subject}"
+                activity.problem(
+                    "Alerts",
+                    "Security alarm notification failed",
+                    error=f"Could not notify: {', '.join(failed)}\n{subject}",
+                    device=device_name,
                 )
     except Exception:
-        frappe.log_error(title="Security alarm notification failed", message=frappe.get_traceback())
+        activity.problem("Alerts", "Security alarm notification failed", device=device_name)
 
 
 def _enqueue_catch_up(device_name):
@@ -224,7 +227,7 @@ def _enqueue_catch_up(device_name):
             enqueue_after_commit=True,
         )
     except Exception:
-        frappe.log_error(title="Biometric catch-up sync could not be queued", message=frappe.get_traceback())
+        activity.problem("Sync", "Biometric catch-up sync could not be queued", device=device_name)
 
 
 @frappe.whitelist(allow_guest=True)
@@ -367,7 +370,7 @@ def hikvision_event_receiver():
             try:
                 frappe.db.set_value("Biometric Device", matched_device["name"], dev_updates, update_modified=False)
             except Exception:
-                frappe.log_error(title="Biometric device status update failed", message=frappe.get_traceback())
+                activity.problem("Events", "Biometric device status update failed", device=matched_device["name"])
 
             if was_offline:
                 _enqueue_catch_up(matched_device["name"])
@@ -462,7 +465,7 @@ def hikvision_event_receiver():
         }
 
     except Exception as e:
-        frappe.log_error(title="Biometric Webhook Error", message=f"Hikvision webhook processing failed: {str(e)}")
+        activity.problem("Events", "Biometric Webhook Error", error=f"Hikvision webhook processing failed: {str(e)}\n{frappe.get_traceback()}")
         frappe.local.response["http_status_code"] = 500
         return {"status": "error", "message": str(e)}
 

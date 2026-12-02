@@ -3,6 +3,7 @@
 
 import secrets
 import frappe
+from biometric_integration.biometric_integration import activity
 from frappe import _
 from frappe.model.document import Document
 from frappe.utils import now_datetime, get_datetime
@@ -138,4 +139,4 @@ def expire_old_visitor_passes():
             doc.revoke_from_devices()
             doc.db_set("status", "Expired")
         except Exception as e:
-            frappe.log_error(f"Error expiring visitor pass {pass_name}: {e}", "Biometric Integration")
+            activity.problem("Doors", "Could not expire a visitor pass", error=f"{e}\n{frappe.get_traceback()}", reference_doctype="Biometric Visitor Pass", reference_name=pass_name)

@@ -230,12 +230,23 @@ def setup_custom_fields():
 		],
 		"Employee Checkin": [
 			{
+				"fieldname": "custom_punch_source",
+				"label": "Punch Source",
+				"fieldtype": "Select",
+				"options": "\nBiometric Device\nMobile\nManual\nOther",
+				"read_only": 1,
+				"in_list_view": 1,
+				"in_standard_filter": 1,
+				"description": "How this punch was recorded: a biometric terminal, a phone passkey punch, or HR's manual punch.",
+				"insert_after": "device_id",
+			},
+			{
 				"fieldname": "custom_mobile_punch",
 				"label": "Mobile Punch",
 				"fieldtype": "Link",
 				"options": "Mobile Punch",
 				"read_only": 1,
-				"insert_after": "device_id",
+				"insert_after": "custom_punch_source",
 			},
 			{
 				"fieldname": "custom_latitude",

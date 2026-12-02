@@ -48,7 +48,13 @@ doctype_js = {
     "Mobile Punch": "public/js/mobile_punch.js",
     "Attendance Site": "public/js/attendance_site.js"
 }
-doctype_list_js = {"Mobile Punch": ["public/js/mobile_punch.js", "public/js/mobile_punch_list.js"]}
+doctype_list_js = {
+    "Mobile Punch": ["public/js/mobile_punch.js", "public/js/mobile_punch_list.js"],
+    "Biometric Activity Log": "public/js/biometric_activity_log_list.js"
+}
+
+# A log entry must never stop the employee or device it mentions from being deleted.
+ignore_links_on_delete = ["Biometric Activity Log"]
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}
 # doctype_calendar_js = {"doctype" : "public/js/doctype_calendar.js"}
 
@@ -91,6 +97,7 @@ doctype_list_js = {"Mobile Punch": ["public/js/mobile_punch.js", "public/js/mobi
 after_migrate = [
     "biometric_integration.biometric_integration.setup.setup_custom_fields",
     "biometric_integration.biometric_integration.mobile.config.fill_missing_defaults",
+    "biometric_integration.biometric_integration.checkin_utils.backfill_punch_source",
 ]
 
 # Uninstallation
@@ -158,6 +165,24 @@ doc_events = {
     "Biometric Manual Punch": {
         "on_trash": "biometric_integration.biometric_integration.doctype.biometric_manual_punch.biometric_manual_punch.delete_manual_punch"
     },
+    "Biometric Device": {
+        "on_update": "biometric_integration.biometric_integration.activity.track_update",
+        "on_trash": "biometric_integration.biometric_integration.activity.track_delete"
+    },
+    "Attendance Site": {
+        "on_update": "biometric_integration.biometric_integration.activity.track_update",
+        "on_trash": "biometric_integration.biometric_integration.activity.track_delete"
+    },
+    "Employee Passkey": {
+        "on_update": "biometric_integration.biometric_integration.activity.track_update",
+        "on_trash": "biometric_integration.biometric_integration.activity.track_delete"
+    },
+    "Mobile Punch Settings": {
+        "on_update": "biometric_integration.biometric_integration.activity.track_update"
+    },
+    "Biometric Log Settings": {
+        "on_update": "biometric_integration.biometric_integration.activity.track_update"
+    },
     "Attendance": {
         "before_validate": "biometric_integration.biometric_integration.attendance_hooks.before_validate_attendance"
     },
@@ -192,7 +217,9 @@ scheduler_events = {
         "biometric_integration.biometric_integration.events.purge_old_events",
         "biometric_integration.biometric_integration.mobile.maintenance.revoke_inactive_passkeys",
         "biometric_integration.biometric_integration.mobile.maintenance.purge_old_coordinates",
-        "biometric_integration.biometric_integration.mobile.alerts.door_digest"
+        "biometric_integration.biometric_integration.mobile.alerts.door_digest",
+        "biometric_integration.biometric_integration.activity.purge_old",
+        "biometric_integration.biometric_integration.retention.purge_all"
     ]
 }
 # 	"all": [

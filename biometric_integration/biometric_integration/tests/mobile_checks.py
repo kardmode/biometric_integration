@@ -1246,6 +1246,535 @@ class TestDeviceLimit(MobileCase):
         self.assertIn("Devices", meta.get_field("max_devices_per_employee").label)
 
 
+class TestActivityLog(MobileCase):
+    """The Biometric Activity Log: Problem, Security and Admin entries, retention, resolving."""
+
+    LOG = "Biometric Activity Log"
+
+    def entries(self, **filters):
+        return frappe.get_all(
+            self.LOG,
+            filters=filters,
+            fields=["name", "kind", "severity", "area", "title", "message", "employee", "device", "reference_doctype", "reference_name", "by_user", "resolved"],
+            order_by="creation asc",
+        )
+
+    def hr_user(self, email="zz.activity.hr@example.com"):
+        user = frappe.get_doc({"doctype": "User", "email": email, "first_name": "ZZ", "send_welcome_email": 0}).insert(ignore_permissions=True)
+        user.add_roles("HR Manager")
+        return user.name
+
+    # ---- the helper ----
+    def test_record_writes_an_entry_and_never_raises_on_odd_input(self):
+        from biometric_integration.biometric_integration import activity
+
+        name = activity.record("Doors", "Security", "Something", message="x" * 30000, severity="Warning", employee=self.emp)
+        row = frappe.get_doc(self.LOG, name)
+        self.assertEqual((row.kind, row.severity, row.area), ("Security", "Warning", "Doors"))
+        self.assertEqual(row.employee_name, frappe.db.get_value("Employee", self.emp, "employee_name"))
+        self.assertLessEqual(len(row.message), activity.MAX_MESSAGE_CHARS + 5)
+        odd = frappe.get_doc(self.LOG, activity.record("nonsense", "nonsense", "Odd one", severity="nonsense"))
+        self.assertEqual((odd.area, odd.kind, odd.severity), ("Settings", "Info", "Info"))
+        self.assertEqual(frappe.get_doc(self.LOG, activity.problem("Events", "Boom")).severity, "Error")
+
+    def test_a_missing_employee_or_device_does_not_cost_the_entry(self):
+        from biometric_integration.biometric_integration import activity
+
+        name = activity.record("Sync", "Problem", "Employee is gone", employee="EMP-DOES-NOT-EXIST", device="NO SUCH DEVICE")
+        self.assertTrue(name)
+        row = frappe.get_doc(self.LOG, name)
+        self.assertFalse(row.employee)
+        self.assertIn("links were dropped", row.message)
+
+    def test_problem_keeps_the_traceback(self):
+        from biometric_integration.biometric_integration import activity
+
+        try:
+            raise ValueError("this is the failure")
+        except ValueError:
+            name = activity.problem("Import", "Import went wrong")
+        self.assertIn("this is the failure", frappe.db.get_value(self.LOG, name, "message"))
+
+    def test_if_our_own_log_cannot_be_written_the_error_log_is_the_last_resort(self):
+        from biometric_integration.biometric_integration import activity
+
+        from frappe.model.document import Document
+
+        real_insert = Document.insert
+
+        def failing_insert(doc, *args, **kwargs):
+            if doc.doctype == self.LOG:  # only our own log fails; the Error Log still works
+                raise RuntimeError("database trouble")
+            return real_insert(doc, *args, **kwargs)
+
+        with mock.patch.object(Document, "insert", new=failing_insert):
+            self.assertIsNone(activity.record("Events", "Problem", "Cannot be saved"))
+        self.assertTrue(frappe.db.exists("Error Log", {"method": "Biometric Activity Log write failed"}))
+
+    def test_no_code_path_still_uses_the_error_log_directly(self):
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+        offenders = []
+        for folder, _dirs, files in os.walk(root):
+            if "tests" in folder or "__pycache__" in folder:
+                continue
+            for name in files:
+                path = os.path.join(folder, name)
+                if name.endswith(".py") and name != "activity.py" and "frappe.log_error" in open(path, encoding="utf8").read():
+                    offenders.append(os.path.relpath(path, root))
+        self.assertEqual(offenders, [])
+
+    # ---- problems moved from the Error Log ----
+    def test_a_checkin_failure_and_a_door_log_failure_become_problems(self):
+        from biometric_integration.biometric_integration.access_log import log_door_event
+        from biometric_integration.biometric_integration.checkin_utils import record_checkin
+
+        real_new_doc = frappe.new_doc
+
+        def failing(doctype, *args, **kwargs):
+            if doctype in ("Employee Checkin", "Door Access Log"):
+                raise RuntimeError(f"cannot make {doctype}")
+            return real_new_doc(doctype, *args, **kwargs)
+
+        with mock.patch("frappe.new_doc", side_effect=failing):
+            result = record_checkin(None, now_datetime(), employee={"name": self.emp})
+            self.assertEqual(result["status"], "error")
+            self.assertIn("Biometric Activity Log", result["message"])
+            self.assertIsNone(log_door_event(device="Whatever", status="Granted", access_method="Mobile Passkey"))
+        titles = [e.title for e in self.entries(kind="Problem")]
+        self.assertIn("Biometric Checkin Error", titles)
+        self.assertIn("Door Access Log write failed", titles)
+        self.assertFalse(frappe.db.exists("Error Log", {"method": ["in", ["Biometric Checkin Error", "Door Access Log write failed"]]}))
+
+    def test_an_alert_that_fails_is_recorded_as_a_problem(self):
+        from biometric_integration.biometric_integration.mobile import alerts
+
+        self.hr_user()
+        with mock.patch.object(alerts, "_log", side_effect=RuntimeError("boom")):
+            self.enrol_phone(self.emps[1].name, SoftAuthenticator(seed="problem alert"))
+        self.assertTrue(self.entries(kind="Problem", area="Alerts", title="Mobile punch enrolment alert failed"))
+
+    def test_a_sync_problem_tells_hr_unless_switched_off(self):
+        from biometric_integration.biometric_integration import activity
+
+        hr = self.hr_user()
+        activity.problem("Sync", "Could not remove device access for a departed employee", employee=self.emp)
+        notes = frappe.get_all("Notification Log", filters={"for_user": hr, "document_type": self.LOG}, pluck="subject")
+        self.assertEqual(len(notes), 1)
+        self.assertIn("Sync problem", notes[0])
+        activity.problem("Events", "Not a sync problem")  # other areas do not alert
+        frappe.db.set_single_value(activity.SETTINGS, "notify_hr_on_sync_problem", 0)
+        activity.problem("Sync", "Second one")
+        self.assertEqual(len(frappe.get_all("Notification Log", filters={"for_user": hr, "document_type": self.LOG})), 1)
+
+    # ---- security ----
+    def test_door_events_that_matter_become_security_entries(self):
+        from biometric_integration.biometric_integration.access_log import log_door_event
+
+        dev = self.make_device("ZZ Activity Door")
+        log_door_event(device=dev.name, status="Door Forced Open", access_method="Door Position Sensor", details="forced")
+        log_door_event(device=dev.name, status="Denied", access_method="Face Recognition", employee=self.emp, details="no access")
+        log_door_event(device=dev.name, status="Denied", access_method="Face Recognition", details="unknown face")  # noise
+        log_door_event(device=dev.name, status="Denied", access_method="Mobile Passkey", details="phone")
+        log_door_event(device=dev.name, status="Granted", access_method="Face Recognition", employee=self.emp)  # routine
+        security = self.entries(kind="Security", area="Doors", device=dev.name)
+        self.assertEqual([(e.severity, e.title.split(" at ")[0]) for e in security], [("Error", "Door Forced Open"), ("Warning", "Denied"), ("Warning", "Denied")])
+        self.assertTrue(all(e.reference_doctype == "Door Access Log" and e.reference_name for e in security))
+
+    def test_a_cloned_passkey_and_risky_punches_are_security_entries_but_a_plain_review_is_not(self):
+        self.do_punch(lat=FAR[0], lng=FAR[1])  # outside the fence only: a plain review writes nothing here
+        self.assertEqual([e for e in self.entries(kind="Security") if e.title.startswith("Punch held")], [])
+        passkey = frappe.get_all("Employee Passkey", filters={"employee": self.emp}, pluck="name")[0]
+        frappe.db.set_value("Employee Passkey", passkey, "sign_count", 50)
+        punch.submit(self.assertion(sign_count=1), FAR[0], FAR[1], 9)  # the counter went backwards
+        cloned = self.entries(kind="Security", title="Passkey counter went backwards (possible cloned passkey)")
+        self.assertEqual((cloned[0].severity, cloned[0].reference_name), ("Error", passkey))
+        held = [e for e in self.entries(kind="Security") if e.title.startswith("Punch held for review")]
+        self.assertEqual(len(held), 1)
+        self.assertIn("sign_count_regression", held[0].title)
+        self.assertEqual(held[0].severity, "Warning")
+
+    def test_enrolling_linking_and_revoking_are_security_entries(self):
+        link = enrol.issue_link(self.emps[1].name)
+        self.assertTrue(self.entries(kind="Security", title=f"Enrolment link issued for {self.emps[1].name}"))
+        self.enrol_phone(self.emps[1].name, SoftAuthenticator(seed="activity enrol"), label="Tablet")
+        enrolled = self.entries(kind="Security", title="Device enrolled: Tablet")
+        self.assertEqual(enrolled[0].reference_doctype, "Employee Passkey")
+        self.assertNotIn(link["url"].split("enrol=")[1], str(frappe.get_all(self.LOG, fields=["message", "title"])))
+        self.assertEqual(api.revoke_all_phones(self.emp)["revoked"], 1)
+        self.assertTrue(self.entries(kind="Security", title="All devices revoked (1)"))
+
+    def test_an_employee_who_leaves_disables_devices_and_says_so(self):
+        employee = frappe.get_doc("Employee", self.emp)
+        employee.status = "Left"
+        from biometric_integration.biometric_integration.mobile import maintenance
+
+        maintenance.revoke_on_employee_update(employee)
+        self.assertTrue(self.entries(kind="Security", title="1 device(s) disabled because the employee is Left"))
+
+    # ---- admin ----
+    def test_changes_to_a_device_are_recorded_without_the_password(self):
+        dev = self.make_device("ZZ Admin Door", allow_phone_unlock=0)
+        self.assertTrue(self.entries(kind="Admin", title="Device created: ZZ Admin Door"))
+        dev.reload()
+        dev.allow_phone_unlock = 1
+        dev.phone_unlock_radius_m = 55
+        dev.password = "a-new-secret"
+        dev.save(ignore_permissions=True)
+        changed = self.entries(kind="Admin", reference_doctype="Biometric Device", reference_name=dev.name)[-1]
+        self.assertIn("allow_phone_unlock", changed.title)
+        self.assertIn("phone_unlock_radius_m: 30 -> 55", changed.message)
+        self.assertNotIn("a-new-secret", changed.message + changed.title)
+        count = len(self.entries(kind="Admin"))
+        dev.reload()
+        dev.save(ignore_permissions=True)  # nothing changed
+        self.assertEqual(len(self.entries(kind="Admin")), count)
+
+    def test_who_may_open_a_door_is_tracked_as_a_list_change(self):
+        dev = self.make_device("ZZ List Door")
+        dev.reload()
+        dev.allow_all_active_employees = 0
+        dev.append("allowed_employees", {"employee": self.emps[1].name})
+        dev.save(ignore_permissions=True)
+        entry = self.entries(kind="Admin", reference_name=dev.name)[-1]
+        self.assertIn("allowed_employees", entry.title)
+        self.assertIn(self.emps[1].name, entry.message)
+
+    def test_sites_settings_and_passkeys_are_tracked(self):
+        self.site.reload()
+        self.site.radius_m = 90
+        self.site.save(ignore_permissions=True)
+        self.assertIn("radius_m: 150 -> 90", self.entries(kind="Admin", reference_name=self.site.name)[-1].message)
+        settings = frappe.get_doc("Mobile Punch Settings")
+        settings.cooldown_minutes = 9
+        settings.save(ignore_permissions=True)
+        self.assertTrue([e for e in self.entries(kind="Admin", area="Settings") if "cooldown_minutes" in e.title])
+        passkey = frappe.get_all("Employee Passkey", filters={"employee": self.emp}, pluck="name")[0]
+        frappe.get_doc("Employee Passkey", passkey).save(ignore_permissions=True)  # unchanged: nothing
+        frappe.db.set_value("Employee Passkey", passkey, "enabled", 1)
+        doc = frappe.get_doc("Employee Passkey", passkey)
+        doc.enabled = 0
+        doc.save(ignore_permissions=True)
+        self.assertTrue([e for e in self.entries(kind="Admin", employee=self.emp) if e.title.startswith("Device passkey changed")])
+        doc.delete(ignore_permissions=True)
+        self.assertTrue([e for e in self.entries(kind="Admin", employee=self.emp) if e.title.startswith("Device passkey deleted")])
+
+    def test_review_decisions_and_manual_punches_are_admin_entries(self):
+        result = self.do_punch(lat=FAR[0], lng=FAR[1])
+        review.review([result["punch"]], "approve", "Visiting a supplier")
+        decision = self.entries(kind="Admin", reference_name=result["punch"])[-1]
+        self.assertTrue(decision.title.startswith("Punch approved"))
+        self.assertEqual(decision.message, "Visiting a supplier")
+        manual = frappe.get_doc({"doctype": "Biometric Manual Punch", "employee": self.emp, "punch_date": frappe.utils.today(), "punch_time": "08:15:00"}).insert(ignore_permissions=True)
+        self.assertTrue(self.entries(kind="Admin", reference_name=manual.name))
+
+    # ---- housekeeping ----
+    def old_entry(self, kind, days, **kw):
+        from biometric_integration.biometric_integration import activity
+
+        name = activity.record("Events", kind, f"{kind} {days} days old", **kw)
+        frappe.db.set_value(self.LOG, name, "occurred_on", frappe.utils.add_days(now_datetime(), -days), update_modified=False)
+        return name
+
+    def test_retention_is_a_setting_a_year_by_default_and_unresolved_problems_stay(self):
+        from biometric_integration.biometric_integration import activity
+
+        frappe.db.sql("delete from `tabSingles` where doctype = %s", activity.SETTINGS)
+        self.assertEqual(activity.retention_days(), 365)
+        recent_security = self.old_entry("Security", 100)
+        unresolved_problem = self.old_entry("Problem", 400)
+        resolved_problem = self.old_entry("Problem", 400)
+        frappe.db.set_value(self.LOG, resolved_problem, "resolved", 1)
+        gone = [self.old_entry("Security", 400), self.old_entry("Admin", 400), self.old_entry("Info", 400), resolved_problem]
+        activity.purge_old()
+        self.assertTrue(frappe.db.exists(self.LOG, recent_security))
+        self.assertTrue(frappe.db.exists(self.LOG, unresolved_problem))
+        for name in gone:
+            self.assertFalse(frappe.db.exists(self.LOG, name), name)
+
+    def test_the_retention_setting_is_honoured_and_zero_keeps_everything(self):
+        from biometric_integration.biometric_integration import activity
+
+        old, recent = self.old_entry("Admin", 60), self.old_entry("Admin", 10)
+        frappe.db.set_single_value(activity.SETTINGS, "retention_days", 30)
+        activity.purge_old()
+        self.assertFalse(frappe.db.exists(self.LOG, old))
+        self.assertTrue(frappe.db.exists(self.LOG, recent))
+        ancient = self.old_entry("Security", 2000)
+        frappe.db.set_single_value(activity.SETTINGS, "retention_days", 0)
+        self.assertEqual(activity.purge_old(), 0)
+        self.assertTrue(frappe.db.exists(self.LOG, ancient))
+        frappe.db.set_single_value(activity.SETTINGS, "retention_days", -5)
+        self.assertEqual(activity.retention_days(), 365)
+
+    def test_mark_resolved_only_touches_problems_and_needs_hr(self):
+        from biometric_integration.biometric_integration import activity
+
+        problem, security = activity.problem("Events", "Fix me"), activity.security("Doors", "Not a problem")
+        self.assertEqual(activity.mark_resolved(json.dumps([problem, security]))["resolved"], 1)
+        row = frappe.get_doc(self.LOG, problem)
+        self.assertEqual((row.resolved, row.resolved_by), (1, "Administrator"))
+        self.assertTrue(row.resolved_on)
+        self.assertEqual(frappe.db.get_value(self.LOG, security, "resolved"), 0)
+        frappe.set_user("Guest")
+        try:
+            with self.assertRaises(frappe.PermissionError):
+                activity.mark_resolved(json.dumps([problem]))
+        finally:
+            frappe.set_user("Administrator")
+
+    def test_wiring_defaults_and_deleting_records_is_not_blocked(self):
+        from biometric_integration import hooks
+        from biometric_integration.biometric_integration import activity
+
+        self.assertIn(self.LOG, hooks.ignore_links_on_delete)
+        self.assertIn("biometric_integration.biometric_integration.activity.purge_old", hooks.scheduler_events["daily"])
+        for doctype in ("Biometric Device", "Attendance Site", "Employee Passkey", "Mobile Punch Settings", "Biometric Log Settings"):
+            self.assertIn("on_update", hooks.doc_events[doctype])
+        frappe.db.sql("delete from `tabSingles` where doctype = %s", activity.SETTINGS)
+        config.fill_missing_defaults()
+        stored = {row[0]: row[1] for row in frappe.db.sql("select field, value from `tabSingles` where doctype = %s", activity.SETTINGS)}
+        self.assertEqual((stored["retention_days"], stored["notify_hr_on_sync_problem"]), ("365", "1"))
+        # an entry that mentions an employee does not stop that employee being deleted
+        dev = self.make_device("ZZ Delete Me")
+        frappe.delete_doc("Biometric Device", dev.name, ignore_permissions=True, force=False)
+        self.assertFalse(frappe.db.exists("Biometric Device", dev.name))
+
+
+class TestPunchSource(MobileCase):
+    """The Punch Source field on Employee Checkin."""
+
+    def source_of(self, name):
+        return frappe.db.get_value("Employee Checkin", name, "custom_punch_source")
+
+    def test_source_is_worked_out_from_the_device_id(self):
+        from biometric_integration.biometric_integration import checkin_utils as cu
+
+        dev = self.make_device("ZZ Source Door")
+        self.assertEqual(cu.source_for(dev.name), "Biometric Device")
+        self.assertEqual(cu.source_for("Manual"), "Manual")
+        self.assertEqual(cu.source_for("Mobile"), "Mobile")
+        self.assertEqual(cu.source_for("Mobile: Head Office"), "Mobile")
+        for other in (None, "", "Some Retired Terminal", "UNIS"):
+            self.assertEqual(cu.source_for(other), "Other")
+
+    def test_every_creation_path_sets_it(self):
+        from biometric_integration.biometric_integration.checkin_utils import create_employee_checkin, record_checkin
+
+        dev = self.make_device("ZZ Source Door 2")
+        base = now_datetime()
+        results = {}
+        for offset, (label, device_id, source) in enumerate(
+            [("device", dev.name, None), ("manual", "Manual", None), ("mobile", "Mobile: Site", None), ("other", "Hand made", None), ("explicit", "Hand made", "Mobile")]
+        ):
+            res = record_checkin(None, base + frappe.utils.datetime.timedelta(minutes=10 * (offset + 1)), device_id=device_id, cooldown_minutes=0, employee={"name": self.emp}, source=source)
+            self.assertEqual(res["status"], "created", res)
+            results[label] = self.source_of(res["name"])
+        self.assertEqual(results, {"device": "Biometric Device", "manual": "Manual", "mobile": "Mobile", "other": "Other", "explicit": "Mobile"})
+        later = create_employee_checkin(self.emp, base + frappe.utils.datetime.timedelta(hours=3), device_id=dev.name, cooldown_minutes=0, source="Biometric Device")
+        self.assertEqual(self.source_of(later), "Biometric Device")
+
+    def test_a_phone_punch_and_a_manual_punch_are_labelled(self):
+        result = self.do_punch()
+        self.assertEqual(self.source_of(frappe.db.get_value("Mobile Punch", result["punch"], "employee_checkin")), "Mobile")
+        manual = frappe.get_doc({"doctype": "Biometric Manual Punch", "employee": self.emp, "punch_date": frappe.utils.today(), "punch_time": "07:05:00"}).insert(ignore_permissions=True)
+        made = frappe.get_all("Employee Checkin", filters={"employee": self.emp, "device_id": "Manual"}, pluck="name")
+        self.assertTrue(made)
+        self.assertEqual(self.source_of(made[0]), "Manual")
+
+    def test_backfill_labels_old_checkins_once_and_never_overwrites(self):
+        from biometric_integration.biometric_integration.checkin_utils import backfill_punch_source
+
+        dev = self.make_device("ZZ Backfill Door")
+        punch = self.do_punch()  # a real phone punch (already labelled by the code)
+        base = now_datetime() - frappe.utils.datetime.timedelta(days=3)
+        made = {}
+        for offset, (label, device_id) in enumerate([("device", dev.name), ("manual", "Manual"), ("mobile", "Mobile: Old Site"), ("other", "Retired"), ("none", None)]):
+            doc = frappe.get_doc({"doctype": "Employee Checkin", "employee": self.emp, "time": base + frappe.utils.datetime.timedelta(minutes=20 * offset), "device_id": device_id})
+            doc.insert(ignore_permissions=True)
+            made[label] = doc.name
+        linked = frappe.get_doc({"doctype": "Employee Checkin", "employee": self.emp, "time": base + frappe.utils.datetime.timedelta(hours=5), "device_id": "Renamed"})
+        linked.insert(ignore_permissions=True)
+        frappe.db.set_value("Employee Checkin", linked.name, "custom_mobile_punch", punch["punch"])
+        chosen = frappe.get_doc({"doctype": "Employee Checkin", "employee": self.emp, "time": base + frappe.utils.datetime.timedelta(hours=6), "device_id": "Manual"})
+        chosen.insert(ignore_permissions=True)
+        frappe.db.set_value("Employee Checkin", chosen.name, "custom_punch_source", "Other")  # someone's choice stays
+        for name in list(made.values()) + [linked.name]:
+            frappe.db.set_value("Employee Checkin", name, "custom_punch_source", None)
+        backfill_punch_source()
+        self.assertEqual({k: self.source_of(v) for k, v in made.items()}, {"device": "Biometric Device", "manual": "Manual", "mobile": "Mobile", "other": "Other", "none": "Other"})
+        self.assertEqual(self.source_of(linked.name), "Mobile")
+        self.assertEqual(self.source_of(chosen.name), "Other")
+        self.assertEqual(backfill_punch_source(), 0)  # nothing left to fill
+
+    def test_migrate_runs_the_backfill_after_the_field_exists(self):
+        from biometric_integration import hooks
+
+        order = hooks.after_migrate
+        self.assertLess(order.index("biometric_integration.biometric_integration.setup.setup_custom_fields"), order.index("biometric_integration.biometric_integration.checkin_utils.backfill_punch_source"))
+        meta = frappe.get_meta("Employee Checkin").get_field("custom_punch_source")
+        self.assertEqual(meta.fieldtype, "Select")
+        self.assertIn("Mobile", meta.options)
+
+
+class TestRetention(MobileCase):
+    """Retention settings for the other records, all 0 (keep) unless chosen."""
+
+    def setUp(self):
+        super().setUp()
+        from biometric_integration.biometric_integration import activity
+
+        self.settings = activity.SETTINGS
+
+    def old(self, days):
+        return frappe.utils.add_days(now_datetime(), -days)
+
+    def test_defaults_keep_everything_except_the_terminal_events_that_always_had_90_days(self):
+        frappe.db.sql("delete from `tabSingles` where doctype = %s", self.settings)
+        config.fill_missing_defaults()
+        stored = {row[0]: row[1] for row in frappe.db.sql("select field, value from `tabSingles` where doctype = %s", self.settings)}
+        self.assertEqual(
+            {k: stored[k] for k in ("event_log_days", "door_log_days", "mobile_punch_days", "disabled_passkey_days", "enrolment_link_days")},
+            {"event_log_days": "90", "door_log_days": "0", "mobile_punch_days": "0", "disabled_passkey_days": "0", "enrolment_link_days": "0"},
+        )
+        from biometric_integration.biometric_integration import retention
+
+        self.assertEqual(retention.purge_all(), {"door log entries": 0, "mobile punches": 0, "disabled passkeys": 0, "enrolment links": 0})
+
+    def test_door_log_is_cleaned_only_when_asked(self):
+        from biometric_integration.biometric_integration import retention
+        from biometric_integration.biometric_integration.access_log import log_door_event
+
+        dev = self.make_device("ZZ Retention Door")
+        old = log_door_event(device=dev.name, status="Granted", access_method="Mobile Passkey", timestamp=self.old(400))
+        recent = log_door_event(device=dev.name, status="Granted", access_method="Mobile Passkey")
+        self.assertEqual(retention.purge_door_log(), 0)  # 0 keeps
+        frappe.db.set_single_value(self.settings, "door_log_days", -3)
+        self.assertEqual(retention.purge_door_log(), 0)  # negative is treated as keep
+        frappe.db.set_single_value(self.settings, "door_log_days", 365)
+        self.assertEqual(retention.purge_door_log(), 1)
+        self.assertFalse(frappe.db.exists("Door Access Log", old))
+        self.assertTrue(frappe.db.exists("Door Access Log", recent))
+
+    def test_old_mobile_punches_go_but_pending_ones_and_the_checkin_stay(self):
+        from biometric_integration.biometric_integration import retention
+
+        accepted = self.do_punch()
+        pending = self.do_punch(lat=FAR[0], lng=FAR[1])
+        self.assertEqual((accepted["status"], pending["status"]), ("Accepted", "Pending Review"))
+        checkin = frappe.db.get_value("Mobile Punch", accepted["punch"], "employee_checkin")
+        for name in (accepted["punch"], pending["punch"]):
+            frappe.db.set_value("Mobile Punch", name, "server_time", self.old(400))
+        frappe.db.set_single_value(self.settings, "mobile_punch_days", 365)
+        self.assertEqual(retention.purge_mobile_punches(), 1)
+        self.assertFalse(frappe.db.exists("Mobile Punch", accepted["punch"]))
+        self.assertTrue(frappe.db.exists("Mobile Punch", pending["punch"]))
+        self.assertTrue(frappe.db.exists("Employee Checkin", checkin))
+        self.assertFalse(frappe.db.get_value("Employee Checkin", checkin, "custom_mobile_punch"))
+
+    def test_disabled_old_passkeys_and_used_or_expired_links_go(self):
+        from biometric_integration.biometric_integration import retention
+
+        spare = self.enrol_phone(self.emp, SoftAuthenticator(seed="retention spare"), label="Spare")[1]
+        frappe.db.set_value("Employee Passkey", spare, {"enabled": 0, "modified": self.old(200)}, update_modified=False)
+        live = frappe.get_all("Employee Passkey", filters={"employee": self.emp, "enabled": 1}, pluck="name")[0]
+        frappe.db.set_value("Employee Passkey", live, "modified", self.old(900), update_modified=False)  # old but enabled
+        used = frappe.get_all("Passkey Enrolment Link", filters={"employee": self.emp}, pluck="name")
+        self.assertTrue(used)
+        for name in used:
+            frappe.db.set_value("Passkey Enrolment Link", name, "creation", self.old(200), update_modified=False)
+        fresh = enrol.issue_link(self.emps[1].name)["url"].split("enrol=")[1]
+        fresh_name = frappe.db.get_value("Passkey Enrolment Link", {"token_hash": enrol.hash_token(fresh)}, "name")
+        frappe.db.set_single_value(self.settings, "disabled_passkey_days", 90)
+        frappe.db.set_single_value(self.settings, "enrolment_link_days", 90)
+        self.assertEqual((retention.purge_disabled_passkeys(), retention.purge_enrolment_links()), (1, len(used)))
+        self.assertFalse(frappe.db.exists("Employee Passkey", spare))
+        self.assertTrue(frappe.db.exists("Employee Passkey", live))
+        self.assertTrue(frappe.db.exists("Passkey Enrolment Link", fresh_name))
+
+    def test_the_nightly_job_reports_what_it_removed(self):
+        from biometric_integration.biometric_integration import retention
+        from biometric_integration.biometric_integration.access_log import log_door_event
+
+        dev = self.make_device("ZZ Report Door")
+        log_door_event(device=dev.name, status="Granted", access_method="Mobile Passkey", timestamp=self.old(500))
+        frappe.db.set_single_value(self.settings, "door_log_days", 100)
+        self.assertEqual(retention.purge_all()["door log entries"], 1)
+        entry = frappe.get_all("Biometric Activity Log", filters={"kind": "Info", "title": ["like", "Retention clean-up removed%"]}, pluck="title")
+        self.assertEqual(entry, ["Retention clean-up removed 1 door log entries"])
+
+    def test_terminal_events_follow_their_setting_and_errors_are_always_kept(self):
+        from biometric_integration.biometric_integration import events
+
+        dev = self.make_device("ZZ Events Door")
+        row = frappe.db.get_value("Biometric Device", dev.name, events.DEVICE_FIELDS, as_dict=True)
+        names = [events.store_event(row, self.ev("ZZ777", now_datetime().strftime("%Y-%m-%dT%H:%M:%S"), serial=700 + i)) for i in range(3)]
+        for name, status in zip(names, ("Processed", "Processed", "Error")):
+            frappe.db.set_value("Biometric Event Log", name, {"status": status, "creation": self.old(60)}, update_modified=False)
+        frappe.db.sql("delete from `tabSingles` where doctype = %s and field = 'event_log_days'", self.settings)
+        events.purge_old_events()  # the old 90 days still applies when nothing was chosen
+        self.assertEqual(frappe.db.count("Biometric Event Log", {"name": ["in", names]}), 3)
+        frappe.db.set_single_value(self.settings, "event_log_days", 30)
+        events.purge_old_events()
+        self.assertEqual(sorted(frappe.get_all("Biometric Event Log", filters={"name": ["in", names]}, pluck="status")), ["Error"])
+        frappe.db.set_single_value(self.settings, "event_log_days", 0)
+        events.purge_old_events()
+        self.assertEqual(frappe.db.count("Biometric Event Log", {"name": ["in", names]}), 1)
+
+    def test_the_job_is_scheduled(self):
+        from biometric_integration import hooks
+
+        self.assertIn("biometric_integration.biometric_integration.retention.purge_all", hooks.scheduler_events["daily"])
+
+
+class TestLegacyReportsRemoved(MobileCase):
+    """The two reports that read the old Biometric Attendance Log are gone, and the workspace matches."""
+
+    MODULE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+
+    def test_the_report_folders_are_gone_and_the_good_ones_stay(self):
+        folders = os.listdir(os.path.join(self.MODULE, "report"))
+        self.assertNotIn("biometric_monthly_report", folders)
+        self.assertNotIn("biometric_manual_punch_report", folders)
+        self.assertIn("biometric_daily_report", folders)
+        self.assertIn("mobile_punch_summary", folders)
+
+    def test_nothing_in_the_code_reads_the_old_table(self):
+        offenders = []
+        for folder, _dirs, files in os.walk(os.path.join(self.MODULE, "..")):
+            if "tests" in folder or "__pycache__" in folder:
+                continue
+            for name in files:
+                path = os.path.join(folder, name)
+                if name.endswith((".py", ".js")) and "tabBiometric Attendance Log" in open(path, encoding="utf8").read():
+                    offenders.append(os.path.relpath(path, self.MODULE))
+        self.assertEqual(offenders, [])
+
+    def test_the_workspace_has_no_monthly_report_and_calls_the_checkin_list_checkins(self):
+        path = os.path.join(self.MODULE, "workspace", "biometric_integration", "biometric_integration.json")
+        data = json.load(open(path, encoding="utf8"))
+        labels = {shortcut["label"]: shortcut["link_to"] for shortcut in data["shortcuts"]}
+        self.assertNotIn("Monthly Report", labels)
+        self.assertNotIn("Attendance Log", labels)
+        self.assertEqual(labels["Checkins"], "Employee Checkin")
+        shown = [b["data"]["shortcut_name"] for b in json.loads(data["content"]) if b["type"] == "shortcut"]
+        self.assertIn("Checkins", shown)
+        self.assertNotIn("Monthly Report", shown)
+        self.assertEqual([name for name in shown if name not in labels], [], "a page block points at a shortcut that does not exist")
+
+    def test_the_patch_removes_the_report_records_and_can_run_twice(self):
+        from biometric_integration.patches import remove_legacy_reports
+
+        for name in remove_legacy_reports.LEGACY_REPORTS:
+            if not frappe.db.exists("Report", name):
+                frappe.get_doc({"doctype": "Report", "report_name": name, "ref_doctype": "Employee Checkin", "report_type": "Script Report", "is_standard": "No", "module": "Biometric Integration"}).insert(ignore_permissions=True)
+        remove_legacy_reports.execute()
+        remove_legacy_reports.execute()
+        for name in remove_legacy_reports.LEGACY_REPORTS:
+            self.assertFalse(frappe.db.exists("Report", name))
+        patches = open(os.path.join(self.MODULE, "..", "patches.txt"), encoding="utf8").read()
+        self.assertIn("biometric_integration.patches.remove_legacy_reports", patches)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("site")
@@ -1259,7 +1788,7 @@ def main():
     frappe.db.commit = _refuse_commit
     try:
         suite = unittest.TestSuite()
-        for case in (TestEnrolment, TestPunch, TestMaintenanceAndEndpoints, TestDoor, TestReportAndForms, TestAlerts, TestExtras, TestLanguages, TestTimezones, TestDesktop, TestEnrolmentLinkAndAlert, TestDeviceLimit):
+        for case in (TestEnrolment, TestPunch, TestMaintenanceAndEndpoints, TestDoor, TestReportAndForms, TestAlerts, TestExtras, TestLanguages, TestTimezones, TestDesktop, TestEnrolmentLinkAndAlert, TestDeviceLimit, TestActivityLog, TestPunchSource, TestRetention, TestLegacyReportsRemoved):
             for t in unittest.defaultTestLoader.loadTestsFromTestCase(case):
                 if not args.pattern or args.pattern.lower() in t.id().lower():
                     suite.addTest(t)

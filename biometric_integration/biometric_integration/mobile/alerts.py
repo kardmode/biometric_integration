@@ -12,6 +12,7 @@ Messages carry the site and distance, never coordinates.
 import datetime
 
 import frappe
+from biometric_integration.biometric_integration import activity
 from frappe import _
 
 from biometric_integration.biometric_integration.mobile import config
@@ -64,7 +65,7 @@ def notify_pending(doc):
         for user in hr_recipients():
             _log(user, subject, doc)
     except Exception:
-        frappe.log_error(title="Mobile punch review alert failed", message=frappe.get_traceback())
+        activity.problem("Alerts", "Mobile punch review alert failed")
 
 
 def notify_enrolled(passkey, via):
@@ -77,7 +78,7 @@ def notify_enrolled(passkey, via):
         for user in hr_recipients():
             _log(user, subject, passkey, document_type="Employee Passkey")
     except Exception:
-        frappe.log_error(title="Mobile punch enrolment alert failed", message=frappe.get_traceback())
+        activity.problem("Alerts", "Mobile punch enrolment alert failed")
 
 
 def notify_decision(doc, status, reviewer, note=None):
@@ -96,7 +97,7 @@ def notify_decision(doc, status, reviewer, note=None):
         if _setting("email_employee_on_decision", default=0) and address:
             frappe.sendmail(recipients=[address], subject=_("Phone punch {0}").format(verdict), message=subject, delayed=True)
     except Exception:
-        frappe.log_error(title="Mobile punch decision alert failed", message=frappe.get_traceback())
+        activity.problem("Alerts", "Mobile punch decision alert failed")
 
 
 def _in_quiet_hours(moment, start, end):
@@ -154,5 +155,5 @@ def door_digest():
             _log(user, subject, anchor, document_type="Door Access Log")
         return subject
     except Exception:
-        frappe.log_error(title="Phone door digest failed", message=frappe.get_traceback())
+        activity.problem("Alerts", "Phone door digest failed")
         return None

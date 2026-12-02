@@ -8,6 +8,7 @@ import hashlib
 import secrets
 
 import frappe
+from biometric_integration.biometric_integration import activity
 from frappe import _
 from frappe.utils import add_to_date, get_datetime, now_datetime
 
@@ -72,6 +73,16 @@ def issue_link(employee, issued_by=None):
         }
     )
     doc.insert(ignore_permissions=True)
+    activity.security(
+        "Phone Punching",
+        f"Enrolment link issued for {employee}",
+        message=f"Valid until {doc.expires_on}",
+        severity="Info",
+        employee=employee,
+        user=issued_by or frappe.session.user,
+        reference_doctype="Passkey Enrolment Link",
+        reference_name=doc.name,
+    )
     return {"url": f"{config.get_origin()}/punch?enrol={token}", "expires_on": doc.expires_on}
 
 
@@ -155,7 +166,7 @@ def finish(credential, purpose, employee=None, link_name=None, device_label=None
     try:
         stored = engine.verify_registration(credential, challenge, config.get_rp_id(), config.get_origin())
     except engine.EngineError:
-        frappe.log_error(title="Mobile punch enrolment failed", message=frappe.get_traceback())
+        activity.problem("Phone Punching", "Mobile punch enrolment failed", employee=employee)
         raise config.MobilePunchError(config.GENERIC_FAILURE)
 
     if frappe.db.exists("Employee Passkey", {"credential_id": stored["credential_id"]}):
@@ -187,7 +198,17 @@ def finish(credential, purpose, employee=None, link_name=None, device_label=None
     passkey.insert(ignore_permissions=True)
     from biometric_integration.biometric_integration.mobile import alerts
 
-    alerts.notify_enrolled(passkey, via="a link from HR" if link_name else "their own login")
+    via = "a link from HR" if link_name else "their own login"
+    alerts.notify_enrolled(passkey, via=via)
+    activity.security(
+        "Phone Punching",
+        f"Device enrolled: {passkey.device_label}",
+        message=f"Enrolled using {via}.",
+        severity="Info",
+        employee=employee,
+        reference_doctype="Employee Passkey",
+        reference_name=passkey.name,
+    )
     return passkey.name
 
 

@@ -3,6 +3,7 @@
 
 from datetime import datetime
 import frappe
+from biometric_integration.biometric_integration import activity
 from frappe import _
 from frappe.utils import get_datetime, get_time, getdate
 
@@ -76,9 +77,10 @@ def custom_handle_attendance_exception(log_names: list, error_message: str):
 	frappe.clear_messages()
 	# DO NOT call skip_attendance_in_checkins(log_names)!
 	ec.add_comment_in_checkins(log_names, error_message)
-	frappe.log_error(
-		title=_("Auto Attendance Error (Checkins NOT Skipped)"),
-		message=f"Error: {error_message}\nCheckin Logs: {', '.join(log_names)}",
+	activity.problem(
+		"Attendance",
+		"Auto Attendance Error (Checkins NOT Skipped)",
+		error=f"Error: {error_message}\nCheckin Logs: {', '.join(log_names)}",
 	)
 
 

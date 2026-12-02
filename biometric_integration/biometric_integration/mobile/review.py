@@ -4,6 +4,7 @@
 """HR review of punches that were sent to the queue."""
 
 import frappe
+from biometric_integration.biometric_integration import activity
 from frappe import _
 from frappe.utils import now_datetime
 
@@ -44,6 +45,14 @@ def review(names, action, note=None):
             update_modified=False,
         )
         alerts.notify_decision(doc, new_status, frappe.session.user, note)
+        activity.admin(
+            "Phone Punching",
+            f"Punch {'approved' if action == 'approve' else 'rejected'}: {doc.employee_name or doc.employee}",
+            message=note or None,
+            employee=doc.employee,
+            reference_doctype="Mobile Punch",
+            reference_name=name,
+        )
         if action == "approve":
             punch.create_checkin(doc)
             counts["approved"] += 1

@@ -7,6 +7,54 @@ import frappe
 
 EMPLOYEE_FIELDS = ["name", "employee_name", "attendance_device_id", "status"]
 
+
+# How a checkin was recorded (the Punch Source field). The importer for old UNIS data writes Attendance
+# directly and creates no checkins, so it has no value here.
+SOURCE_DEVICE = "Biometric Device"
+SOURCE_MOBILE = "Mobile"
+SOURCE_MANUAL = "Manual"
+SOURCE_OTHER = "Other"
+
+
+def source_for(device_id):
+    """
+    Work out the Punch Source from a checkin's device_id when the caller did not say: "Manual" is HR's manual
+    punch, "Mobile" or "Mobile: <site>" is a phone punch, a name that is one of our devices is a terminal.
+    Anything else (a checkin made by hand in HRMS, an old import) is Other.
+    """
+    value = (device_id or "").strip()
+    if value == "Manual":
+        return SOURCE_MANUAL
+    if value == "Mobile" or value.startswith("Mobile:"):
+        return SOURCE_MOBILE
+    if value and frappe.db.exists("Biometric Device", value):
+        return SOURCE_DEVICE
+    return SOURCE_OTHER
+
+
+def backfill_punch_source():
+    """
+    Fill Punch Source on checkins made before the field existed. Runs after every migrate (after the custom
+    field is created), only touches rows that are still empty, and does nothing once all are filled.
+    """
+    if not frappe.db.table_exists("Employee Checkin") or not frappe.db.has_column("Employee Checkin", "custom_punch_source"):
+        return 0
+    empty = "(custom_punch_source IS NULL OR custom_punch_source = '')"
+    if not frappe.db.sql(f"SELECT 1 FROM `tabEmployee Checkin` WHERE {empty} LIMIT 1"):
+        return 0
+    steps = [
+        (SOURCE_MANUAL, "device_id = 'Manual'"),
+        (SOURCE_MOBILE, "(device_id = 'Mobile' OR device_id LIKE 'Mobile:%%' OR IFNULL(custom_mobile_punch, '') != '')"),
+        (SOURCE_DEVICE, "device_id IN (SELECT name FROM `tabBiometric Device`)"),
+        (SOURCE_OTHER, "1 = 1"),
+    ]
+    total = 0
+    for value, condition in steps:
+        frappe.db.sql(f"UPDATE `tabEmployee Checkin` SET custom_punch_source = %s WHERE {empty} AND {condition}", value)
+        total += frappe.db.sql("SELECT ROW_COUNT()")[0][0]
+    return total
+
+
 NOT_FOUND = "not_found"
 AMBIGUOUS = "ambiguous"
 
@@ -139,6 +187,7 @@ def record_checkin(
     device_id=None,
     cooldown_minutes=5,
     employee=None,
+    source=None,
 ):
     """
     Create an Employee Checkin and say what happened.
@@ -204,20 +253,24 @@ def record_checkin(
             checkin.log_type = log_type
         if device_id:
             checkin.device_id = str(device_id)
+        checkin.custom_punch_source = source or source_for(device_id)
         checkin.flags.ignore_permissions = True
         checkin.insert(ignore_permissions=True)
 
         return {"status": "created", "name": checkin.name, "message": f"Checkin {checkin.name} at {punch_time_str}"}
 
     except Exception:
-        frappe.log_error(
-            title="Biometric Checkin Error",
-            message=f"Failed for {employee_id_or_device_id}:\n{frappe.get_traceback()}",
+        from biometric_integration.biometric_integration import activity
+
+        activity.problem(
+            "Attendance",
+            "Biometric Checkin Error",
+            error=f"Failed for {employee_id_or_device_id}:\n{frappe.get_traceback()}",
         )
-        return {"status": "error", "name": None, "message": "Could not create checkin (see Error Log)"}
+        return {"status": "error", "name": None, "message": "Could not create checkin (see the Biometric Activity Log)"}
 
 
-def create_employee_checkin(employee_id_or_device_id, punch_datetime, log_type=None, device_id=None, cooldown_minutes=5):
+def create_employee_checkin(employee_id_or_device_id, punch_datetime, log_type=None, device_id=None, cooldown_minutes=5, source=None):
     """
     Create an Employee Checkin and return its name (the existing one for a debounced
     duplicate), or None when no checkin exists. Kept for the pull sync, manual punches
@@ -229,5 +282,6 @@ def create_employee_checkin(employee_id_or_device_id, punch_datetime, log_type=N
         log_type=log_type,
         device_id=device_id,
         cooldown_minutes=cooldown_minutes,
+        source=source,
     )
     return result["name"] if result["status"] in ("created", "duplicate") else None
