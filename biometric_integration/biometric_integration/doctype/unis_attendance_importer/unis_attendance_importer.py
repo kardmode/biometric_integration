@@ -239,6 +239,7 @@ def import_unis_attendance(raw_rows):
 			doc.company = punch_list[0]["company"]
 			doc.department = punch_list[0]["department"]
 
+		doc.flags.skip_change_reason = True
 		doc.custom_arrival_time = arrival_time
 		doc.custom_departure_time = departure_time
 		doc.in_time = f"{att_date} {arrival_time}"

@@ -164,9 +164,6 @@ doc_events = {
         ],
         "on_trash": "biometric_integration.biometric_integration.employee_sync.on_employee_trash"
     },
-    "Biometric Manual Punch": {
-        "on_trash": "biometric_integration.biometric_integration.doctype.biometric_manual_punch.biometric_manual_punch.delete_manual_punch"
-    },
     "Biometric Device": {
         "on_update": "biometric_integration.biometric_integration.activity.track_update",
         "on_trash": "biometric_integration.biometric_integration.activity.track_delete"

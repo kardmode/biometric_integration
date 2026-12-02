@@ -15,7 +15,8 @@
   "enrolment_link_days",
   "section_attendance",
   "advance_last_sync",
-  "default_shift_for_new_employees"
+  "default_shift_for_new_employees",
+  "reconcile_tolerance_minutes"
  ],
  "fields": [
   {
@@ -90,6 +91,13 @@
    "label": "Give New Employees the Auto Attendance Shift",
    "default": "1",
    "description": "When exactly one Shift Type has Enable Auto Attendance on, a new employee without a Default Shift gets it. Without a shift an employee's punches are never turned into attendance."
+  },
+  {
+   "fieldname": "reconcile_tolerance_minutes",
+   "fieldtype": "Int",
+   "label": "Report Punch Differences Over (minutes)",
+   "default": "30",
+   "description": "A day that already has attendance (imported, entered by hand, or made early for payroll) keeps it. When the punches that arrive later differ from its arrival or departure by more than this, one Info entry in the Biometric Activity Log lists both, so HR can correct it after payroll. 0 reports every difference."
   }
  ],
  "index_web_pages_for_search": 0,

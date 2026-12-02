@@ -20,12 +20,56 @@ from erpnext.setup.doctype.employee.employee import get_holiday_list_for_employe
 from hrms.hr.doctype.attendance.attendance import Attendance
 
 
+# Saves made by a person in the desk (or through the client API). The automatic jobs and the imports are not
+# asked for a reason: only a person changing an attendance by hand is.
+MANUAL_SAVE_COMMANDS = ("frappe.desk.form.save.savedocs", "frappe.client.save", "frappe.client.set_value")
+
+
+def _time_text(value):
+	if not value:
+		return ""
+	try:
+		return get_time(value).strftime("%H:%M:%S")
+	except Exception:
+		return cstr(value)
+
+
 class CustomAttendance(Attendance):
 	def validate(self):
 		super().validate()
+		self.require_reason_for_manual_change()
 		self.calculate_total_hours()
 		if flt(getattr(self, "custom_normal_time", 0)) < 0:
 			frappe.throw(_("Working Time cannot be less than 0, date {0}").format(self.attendance_date))
+
+	def require_reason_for_manual_change(self):
+		"""
+		A person who turns an attendance into Present, or changes its arrival or departure, says why in the
+		Review Reason (for example "Forgot to punch, confirmed by manager"). This is the record that replaces
+		the old manual punch, which had no reason. Drafts only; imports and the automatic jobs are not asked.
+		"""
+		if self.is_new() or self.docstatus != 0 or self.flags.get("skip_change_reason"):
+			return
+		if frappe.form_dict.get("cmd") not in MANUAL_SAVE_COMMANDS:
+			return
+		before = self.get_doc_before_save()
+		if not before:
+			return
+
+		became_present = self.status == "Present" and before.status != "Present"
+		times_changed = any(
+			_time_text(self.get(field)) != _time_text(before.get(field))
+			for field in ("custom_arrival_time", "custom_departure_time")
+		)
+		if not (became_present or times_changed):
+			return
+
+		reason = cstr(self.get("custom_review_reason")).strip()
+		if reason and reason != cstr(before.get("custom_review_reason")).strip():
+			return
+		frappe.throw(
+			_("Write a new Review Reason saying why this attendance was changed, for example: Forgot to punch, confirmed by manager.")
+		)
 
 	def validate_attendance_date(self):
 		date_of_joining = frappe.db.get_value("Employee", self.employee, "date_of_joining")

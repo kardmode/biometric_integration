@@ -3,7 +3,7 @@
 One place for what went wrong, what matters for security, and who changed what. It replaces the Error
 Log for everything this app catches on purpose, because the Error Log is shared by every app on the site
 and ours got lost in it. Open it from the Biometric Integration workspace: **Open Problems** (with a
-count), **Activity Log**, **Log Settings**.
+count), **Biometric Activity Log**, **Log Settings** (not Frappe's own Activity Log, which records logins).
 
 ## What goes in it
 
@@ -11,8 +11,8 @@ count), **Activity Log**, **Log Settings**.
 | --- | --- | --- |
 | **Problem** | Something failed that we caught | A terminal event could not be processed, a checkin could not be created, a revoke did not reach a terminal, an alert could not be sent, a phone door relay did not answer, an import row failed |
 | **Security** | Something that matters for access | A door alarm (forced open, duress, tamper, held open, blacklist), a refused door attempt by a known person or a phone, a passkey whose counter went backwards, a punch held for a suspicious flag, a device enrolled, an enrolment link issued, all devices revoked, devices disabled because the employee left |
-| **Admin** | A person changed something | A door's settings or who may open it, a site's position or radius, any Mobile Punch Settings or Log Settings value, a device passkey disabled or deleted, a punch approved or rejected, a manual punch added or deleted |
-| **Info** | Rare milestones | Reserved |
+| **Admin** | A person changed something | A door's settings or who may open it, a site's position or radius, any Mobile Punch Settings or Log Settings value, a device passkey disabled or deleted, a punch approved or rejected, Last Sync of Checkin moved |
+| **Info** | Worth a look, not a failure | Punches that differ from the attendance already recorded (arrival or departure off by more than the tolerance); what the nightly clean-up removed |
 
 Each entry has an area (Events, Doors, Sync, Phone Punching, Alerts, Import, Attendance, Settings),
 a severity (Info, Warning, Error), the employee and device when there is one, who did it, and a link to
@@ -29,6 +29,9 @@ who it is (a bad passkey) and far-away door attempts are not logged, as before.
 
 - **Keep Activity Log Entries (days):** 365 by default. Older entries are deleted each night. `0` keeps
   everything. **Unresolved Problems are never deleted**, so nothing nobody has dealt with disappears.
+- **Report Punch Differences Over (minutes):** 30 by default (Attendance from Checkins). When punches arrive for a day
+  that already has attendance (imported or made early for payroll), the attendance stays, and one Info entry lists
+  both if arrival or departure differ by more than this. 0 reports every difference.
 - **Tell HR About Sync Problems:** on by default. A Problem in the Sync area (a change that could not be sent
   to, or removed from, a terminal, for example a leaver who may still have access) sends every enabled HR
   Manager a bell notification.
@@ -57,7 +60,7 @@ A read-only **Punch Source** field says how each checkin was recorded, with a li
 | --- | --- |
 | Biometric Device | A terminal (pushed events and the daily pull) |
 | Mobile | A phone passkey punch |
-| Manual | HR's Biometric Manual Punch |
+| Manual | An older record made by the retired Manual Punch screen (no new ones are created) |
 | Other | Anything else: a checkin made by hand in HRMS, or an old one from a device that no longer exists |
 
 It is filled in when the checkin is created. Checkins that existed before the field are labelled once after

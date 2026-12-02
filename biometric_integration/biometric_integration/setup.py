@@ -30,10 +30,20 @@ def setup_custom_fields():
 				"insert_after": "custom_review_status",
 			},
 			{
+				"fieldname": "custom_auto_absent",
+				"label": "Made by Automatic Attendance (No Punches)",
+				"fieldtype": "Check",
+				"read_only": 1,
+				"no_copy": 1,
+				"default": "0",
+				"description": "Ticked on the empty record the automatic attendance job drafts for a day with no punches. Punches that arrive later may replace it while it is still untouched.",
+				"insert_after": "custom_review_reason",
+			},
+			{
 				"fieldname": "custom_attendance_times_section",
 				"label": "Daily Hours & Overtime Details",
 				"fieldtype": "Section Break",
-				"insert_after": "custom_review_reason",
+				"insert_after": "custom_auto_absent",
 			},
 			{
 				"fieldname": "custom_arrival_time",
@@ -237,7 +247,7 @@ def setup_custom_fields():
 				"read_only": 1,
 				"in_list_view": 1,
 				"in_standard_filter": 1,
-				"description": "How this punch was recorded: a biometric terminal, a phone passkey punch, or HR's manual punch.",
+				"description": "How this punch was recorded: a biometric terminal, a device passkey punch, or a manual punch (an older record).",
 				"insert_after": "device_id",
 			},
 			{

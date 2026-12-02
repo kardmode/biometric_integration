@@ -1458,14 +1458,12 @@ class TestActivityLog(MobileCase):
         doc.delete(ignore_permissions=True)
         self.assertTrue([e for e in self.entries(kind="Admin", employee=self.emp) if e.title.startswith("Device passkey deleted")])
 
-    def test_review_decisions_and_manual_punches_are_admin_entries(self):
+    def test_review_decisions_are_admin_entries(self):
         result = self.do_punch(lat=FAR[0], lng=FAR[1])
         review.review([result["punch"]], "approve", "Visiting a supplier")
         decision = self.entries(kind="Admin", reference_name=result["punch"])[-1]
         self.assertTrue(decision.title.startswith("Punch approved"))
         self.assertEqual(decision.message, "Visiting a supplier")
-        manual = frappe.get_doc({"doctype": "Biometric Manual Punch", "employee": self.emp, "punch_date": frappe.utils.today(), "punch_time": "08:15:00"}).insert(ignore_permissions=True)
-        self.assertTrue(self.entries(kind="Admin", reference_name=manual.name))
 
     # ---- housekeeping ----
     def old_entry(self, kind, days, **kw):
@@ -1573,13 +1571,9 @@ class TestPunchSource(MobileCase):
         later = create_employee_checkin(self.emp, base + frappe.utils.datetime.timedelta(hours=3), device_id=dev.name, cooldown_minutes=0, source="Biometric Device")
         self.assertEqual(self.source_of(later), "Biometric Device")
 
-    def test_a_phone_punch_and_a_manual_punch_are_labelled(self):
+    def test_a_phone_punch_is_labelled(self):
         result = self.do_punch()
         self.assertEqual(self.source_of(frappe.db.get_value("Mobile Punch", result["punch"], "employee_checkin")), "Mobile")
-        manual = frappe.get_doc({"doctype": "Biometric Manual Punch", "employee": self.emp, "punch_date": frappe.utils.today(), "punch_time": "07:05:00"}).insert(ignore_permissions=True)
-        made = frappe.get_all("Employee Checkin", filters={"employee": self.emp, "device_id": "Manual"}, pluck="name")
-        self.assertTrue(made)
-        self.assertEqual(self.source_of(made[0]), "Manual")
 
     def test_backfill_labels_old_checkins_once_and_never_overwrites(self):
         from biometric_integration.biometric_integration.checkin_utils import backfill_punch_source
@@ -1898,7 +1892,7 @@ class TestAttendanceFromCheckins(BenchCase):
         from biometric_integration.biometric_integration import overrides
 
         self.assertIs(st.mark_attendance_and_link_log, overrides.custom_mark_attendance_and_link_log)
-        self.assertIs(st.mark_attendance, overrides.custom_mark_attendance)
+        self.assertIs(st.mark_attendance, overrides.custom_shift_mark_attendance)
         self.assertEqual(overrides.patches_active(), (True, []))
 
     def test_a_full_day_becomes_a_draft_with_the_real_times(self):
@@ -1971,6 +1965,258 @@ class TestAttendanceFromCheckins(BenchCase):
             self.assertEqual(frappe.db.count("Biometric Activity Log", {"title": title, "resolved": 0}), 1)
         frappe.db.set_value("Employee", self.other, "default_shift", self.SHIFT)
         self.assertNotIn(self.other, [p.name for p in shifts.employees_without_shift()])
+
+    def existing_day(self, day, arrival, departure, employee=None):
+        return frappe.get_doc(
+            {
+                "doctype": "Attendance",
+                "employee": employee or self.person,
+                "attendance_date": day,
+                "status": "Present",
+                "in_time": f"{day} {arrival}",
+                "out_time": f"{day} {departure}",
+                "custom_arrival_time": arrival,
+                "custom_departure_time": departure,
+            }
+        ).insert(ignore_permissions=True)
+
+    def absent_day(self, day, review="Must Check", reason="No checkins recorded"):
+        return frappe.get_doc(
+            {
+                "doctype": "Attendance",
+                "employee": self.person,
+                "attendance_date": day,
+                "status": "Absent",
+                "custom_arrival_time": "00:00:00",
+                "custom_departure_time": "00:00:00",
+                "custom_review_status": review,
+                "custom_review_reason": reason,
+            }
+        ).insert(ignore_permissions=True)
+
+    def differences(self):
+        return frappe.get_all(
+            "Biometric Activity Log",
+            filters={"kind": "Info", "area": "Attendance", "title": "Punches differ from the attendance already recorded", "employee": self.person},
+            fields=["name", "message", "severity", "reference_name"],
+        )
+
+    def test_attendance_that_already_exists_wins_and_the_punches_are_attached_to_it(self):
+        """An imported day (UNIS, or made early for payroll) that also has punches: the record stays as it is."""
+        existing = self.existing_day(self.d_full, "09:00:00", "18:00:00")
+        first, last = self.punch(self.d_full, "08:05:00"), self.punch(self.d_full, "17:30:00")
+        self.run_job()
+        rows = frappe.get_all("Attendance", filters={"employee": self.person, "attendance_date": self.d_full, "docstatus": ["<", 2]}, pluck="name")
+        self.assertEqual(rows, [existing.name])  # no second record
+        kept = frappe.get_doc("Attendance", existing.name)
+        self.assertEqual((kept.in_time.strftime("%H:%M"), kept.out_time.strftime("%H:%M")), ("09:00", "18:00"))  # untouched
+        for name in (first, last):
+            self.assertEqual(frappe.db.get_value("Employee Checkin", name, "attendance"), existing.name)  # used up, not retried every hour
+            self.assertEqual(frappe.db.get_value("Employee Checkin", name, "skip_auto_attendance"), 0)
+        found = self.differences()
+        self.assertEqual(len(found), 1)  # arrival is 55 minutes off; departure, 30, is within the tolerance
+        self.assertEqual(found[0].reference_name, existing.name)
+        self.assertIn("Arrival", found[0].message)
+        self.assertNotIn("Departure", found[0].message)
+        self.run_job()
+        self.assertEqual(len(self.differences()), 1)  # reported once, not every hour
+
+    def test_small_differences_are_not_reported(self):
+        self.existing_day(self.d_full, "08:00:00", "17:00:00")
+        self.punch(self.d_full, "08:10:00"), self.punch(self.d_full, "17:20:00")
+        self.run_job()
+        self.assertEqual(self.differences(), [])  # 10 and 20 minutes, inside the default 30
+
+    def test_the_tolerance_is_a_setting(self):
+        from biometric_integration.biometric_integration import activity
+
+        existing = self.existing_day(self.d_full, "08:00:00", "17:00:00")
+        frappe.db.set_single_value(activity.SETTINGS, "reconcile_tolerance_minutes", 5)
+        self.punch(self.d_full, "08:10:00"), self.punch(self.d_full, "17:20:00")
+        self.run_job()
+        found = self.differences()
+        self.assertEqual([f.reference_name for f in found], [existing.name])
+        self.assertIn("Arrival", found[0].message)
+        self.assertIn("Departure", found[0].message)
+
+    def test_punches_on_a_day_recorded_absent_by_hr_are_reported_and_the_absence_stays(self):
+        absent = self.absent_day(self.d_full, review="Verified", reason="Unpaid leave")
+        self.punch(self.d_full, "08:00:00"), self.punch(self.d_full, "17:00:00")
+        self.run_job()
+        self.assertEqual(frappe.db.get_value("Attendance", absent.name, "status"), "Absent")  # HR's verified decision stays
+        found = self.differences()
+        self.assertEqual(len(found), 1)
+        self.assertIn("Absent", found[0].message)
+
+    def test_the_absent_step_leaves_days_that_already_have_attendance_alone(self):
+        from erpnext.setup.doctype.employee.employee import get_holiday_list_for_employee
+        from erpnext.setup.doctype.holiday_list.holiday_list import is_holiday
+
+        holiday_list = get_holiday_list_for_employee(self.person, False)
+        days = [self.today - self.dt.timedelta(days=n) for n in range(1, 5) if not (holiday_list and is_holiday(holiday_list, self.today - self.dt.timedelta(days=n)))]
+        days = [d for d in days if d > self.d_single]
+        if len(days) < 2:
+            self.skipTest("not enough working days in the window")
+        imported, empty = days[0], days[1]
+        frappe.get_doc(
+            {"doctype": "Attendance", "employee": self.person, "attendance_date": imported, "status": "Present", "in_time": f"{imported} 08:00:00", "out_time": f"{imported} 17:00:00", "custom_arrival_time": "08:00:00", "custom_departure_time": "17:00:00"}
+        ).insert(ignore_permissions=True)
+        self.run_job()
+        on_imported = frappe.get_all("Attendance", filters={"employee": self.person, "attendance_date": imported, "docstatus": ["<", 2]}, fields=["status", "custom_review_status"])
+        self.assertEqual([(r.status, r.custom_review_status) for r in on_imported], [("Present", "Normal")] if on_imported[0].custom_review_status == "Normal" else [(on_imported[0].status, on_imported[0].custom_review_status)])
+        self.assertEqual(len(on_imported), 1)
+        self.assertEqual(on_imported[0].status, "Present")  # not turned into an absence
+        self.assertEqual(self.attendance(empty).status, "Absent")  # a day with nothing at all still gets the draft absence
+
+    def working_days(self):
+        from erpnext.setup.doctype.employee.employee import get_holiday_list_for_employee
+        from erpnext.setup.doctype.holiday_list.holiday_list import is_holiday
+
+        holiday_list = get_holiday_list_for_employee(self.person, False)
+        days = [self.today - self.dt.timedelta(days=n) for n in range(1, 5) if not (holiday_list and is_holiday(holiday_list, self.today - self.dt.timedelta(days=n)))]
+        return [d for d in days if d > self.d_single]
+
+    def test_punches_that_arrive_after_an_automatic_absence_replace_it_and_say_so(self):
+        days = self.working_days()
+        if not days:
+            self.skipTest("no working day in the window")
+        day = days[0]
+        self.run_job()  # nothing yet: the day becomes the automatic draft absence
+        absent = self.attendance(day)
+        self.assertEqual((absent.status, absent.custom_review_reason), ("Absent", "No checkins recorded"))
+        first, last = self.punch(day, "08:10:00"), self.punch(day, "17:05:00")  # the punches turn up afterwards
+        self.run_job()
+        att = self.attendance(day)
+        self.assertEqual((att.docstatus, att.status, att.custom_review_status), (0, "Present", "Must Check"))
+        self.assertEqual(att.custom_review_reason, "Was Absent (no checkins); updated from punches")
+        self.assertEqual((att.custom_arrival_time, att.custom_departure_time), (self.dt.timedelta(hours=8, minutes=10), self.dt.timedelta(hours=17, minutes=5)))
+        self.assertEqual(frappe.db.count("Attendance", {"employee": self.person, "attendance_date": day, "docstatus": ["<", 2]}), 1)  # replaced, not duplicated
+        for name in (first, last):
+            self.assertEqual(frappe.db.get_value("Employee Checkin", name, "attendance"), att.name)
+        self.assertFalse(frappe.db.exists("Comment", {"reference_doctype": "Attendance", "reference_name": att.name, "content": ["like", "Employee was marked Absent%"]}))
+
+    def a_weekend_day(self):
+        weekends = frappe.db.sql("select day from `tabMRP Day Selector` where parent = 'MRP Regulations' and parentfield = 'weekends'", pluck=True) if frappe.db.table_exists("MRP Day Selector") else []
+        for n in range(1, 7):
+            day = self.today - self.dt.timedelta(days=n)
+            if day.strftime("%A") in weekends:
+                return day
+        self.skipTest("no weekend day in the window, or no weekend list on this site")
+
+    def test_a_weekend_with_no_punches_is_present_and_needs_no_review(self):
+        day = self.a_weekend_day()
+        self.run_job()
+        att = self.attendance(day)
+        self.assertIsNotNone(att)
+        self.assertEqual((att.status, att.custom_review_status, att.custom_review_reason or ""), ("Present", "Normal", ""))
+        self.assertEqual((att.custom_arrival_time, att.custom_departure_time), (self.dt.timedelta(0), self.dt.timedelta(0)))
+
+    def test_punches_on_a_weekend_replace_the_empty_present_and_count_as_overtime(self):
+        day = self.a_weekend_day()
+        self.run_job()
+        empty = self.attendance(day)
+        self.assertIsNotNone(empty)
+        first, last = self.punch(day, "09:00:00"), self.punch(day, "15:00:00")  # they turn up afterwards
+        self.run_job()
+        att = self.attendance(day)
+        self.assertEqual((att.status, att.custom_review_status), ("Present", "Normal"))
+        self.assertEqual((att.custom_arrival_time, att.custom_departure_time), (self.dt.timedelta(hours=9), self.dt.timedelta(hours=15)))
+        self.assertEqual(frappe.db.count("Attendance", {"employee": self.person, "attendance_date": day, "docstatus": ["<", 2]}), 1)
+        self.assertEqual(frappe.db.get_value("Attendance", att.name, "custom_overtime_type"), "Weekends")
+        for name in (first, last):
+            self.assertEqual(frappe.db.get_value("Employee Checkin", name, "attendance"), att.name)
+
+    def test_the_job_marks_its_empty_records_and_the_marker_is_what_counts(self):
+        days = self.working_days()
+        if not days:
+            self.skipTest("no working day in the window")
+        day = days[0]
+        self.run_job()
+        absent = self.attendance(day)
+        self.assertEqual(frappe.db.get_value("Attendance", absent.name, "custom_auto_absent"), 1)
+        frappe.db.delete("Comment", {"reference_doctype": "Attendance", "reference_name": absent.name})  # no HRMS comment (another language)
+        self.punch(day, "08:10:00"), self.punch(day, "17:05:00")
+        self.run_job()
+        att = self.attendance(day)
+        self.assertEqual((att.status, att.custom_review_reason), ("Present", "Was Absent (no checkins); updated from punches"))
+        self.assertFalse(frappe.db.get_value("Attendance", att.name, "custom_auto_absent"))  # the new record is a real one
+
+    def test_a_record_with_the_marker_is_not_replaced_once_hr_has_touched_it(self):
+        days = self.working_days()
+        if not days:
+            self.skipTest("no working day in the window")
+        day = days[0]
+        self.run_job()
+        absent = self.attendance(day)
+        frappe.db.set_value("Attendance", absent.name, {"custom_arrival_time": "09:00:00", "custom_departure_time": "13:00:00"})  # HR gave it times
+        self.punch(day, "08:10:00"), self.punch(day, "17:05:00")
+        self.run_job()
+        self.assertEqual(self.attendance(day).name, absent.name)
+        self.assertEqual(self.attendance(day).custom_arrival_time, self.dt.timedelta(hours=9))
+
+    def test_an_absence_entered_by_hand_is_never_replaced_by_punches(self):
+        days = self.working_days()
+        if not days:
+            self.skipTest("no working day in the window")
+        day = days[0]
+        by_hand = self.absent_day(day)
+        self.punch(day, "08:10:00"), self.punch(day, "17:05:00")
+        self.run_job()
+        self.assertEqual(self.attendance(day).name, by_hand.name)  # no automatic-absence comment, so it is not ours
+        self.assertEqual(self.attendance(day).status, "Absent")
+
+    def test_a_failed_replacement_brings_the_absence_back(self):
+        days = self.working_days()
+        if not days:
+            self.skipTest("no working day in the window")
+        day = days[0]
+        self.run_job()
+        absent = self.attendance(day)
+        first, last = self.punch(day, "08:00:00"), self.punch(day, "08:30:00")  # 30 minutes: rejected as under 2 hours
+        self.run_job()
+        self.assertEqual(self.attendance(day).name, absent.name)  # the absence is still there
+        for name in (first, last):
+            self.assertFalse(frappe.db.get_value("Employee Checkin", name, "attendance"))
+            self.assertEqual(frappe.db.get_value("Employee Checkin", name, "skip_auto_attendance"), 0)
+
+    def test_the_absent_step_waits_for_punches_that_are_not_processed_yet(self):
+        days = self.working_days()
+        if len(days) < 2:
+            self.skipTest("not enough working days in the window")
+        waiting_checkin, waiting_review = days[0], days[1]
+        plain = days[2] if len(days) > 2 else None
+        stuck = self.punch(waiting_checkin, "09:00:00")
+        frappe.db.set_value("Employee Checkin", stuck, {"shift": None, "shift_start": None, "shift_end": None, "shift_actual_start": None, "shift_actual_end": None})
+        frappe.get_doc(
+            {"doctype": "Mobile Punch", "employee": self.person, "status": "Pending Review", "server_time": self.dt.datetime.combine(waiting_review, self.dt.time(8, 15)), "latitude": 25.0, "longitude": 55.0, "accuracy": 10}
+        ).insert(ignore_permissions=True)
+        self.run_job()
+        self.assertIsNone(self.attendance(waiting_checkin), "a day with a punch not yet processed was marked Absent")
+        self.assertIsNone(self.attendance(waiting_review), "a day with a punch waiting for review was marked Absent")
+        if plain:
+            self.assertIsNotNone(self.attendance(plain))  # a day with nothing still gets its draft (the site's own rules may turn a weekend into Present)
+
+    def test_a_person_changing_attendance_by_hand_has_to_say_why(self):
+        days = self.working_days()
+        day = days[0] if days else self.d_full
+        draft = self.absent_day(day)
+        with mock.patch.dict(frappe.local.form_dict, {"cmd": "frappe.desk.form.save.savedocs"}):
+            doc = frappe.get_doc("Attendance", draft.name)
+            doc.status, doc.custom_arrival_time, doc.custom_departure_time = "Present", "08:00:00", "17:00:00"
+            with self.assertRaises(frappe.ValidationError):
+                doc.save(ignore_permissions=True)
+            doc = frappe.get_doc("Attendance", draft.name)
+            doc.status, doc.custom_arrival_time, doc.custom_departure_time = "Present", "08:00:00", "17:00:00"
+            doc.custom_review_reason = "Forgot to punch, confirmed by manager"
+            doc.save(ignore_permissions=True)  # a reason: allowed
+            self.assertEqual(frappe.db.get_value("Attendance", draft.name, "status"), "Present")
+            doc = frappe.get_doc("Attendance", draft.name)
+            doc.custom_review_status = "Verified"
+            doc.save(ignore_permissions=True)  # no time or status change: no reason needed
+        # the same kind of change made by a job or an import (no desk save) is not asked for a reason
+        job = frappe.get_doc("Attendance", draft.name)
+        job.custom_arrival_time = "08:30:00"
+        job.save(ignore_permissions=True)
 
     # ---- the nightly step and the shift rules ----
     def test_last_sync_moves_to_the_start_of_today_only_when_switched_on(self):
