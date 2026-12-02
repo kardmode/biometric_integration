@@ -46,11 +46,13 @@ add_to_apps_screen = [
 doctype_js = {
     "Employee": "public/js/employee_biometric.js",
     "Mobile Punch": "public/js/mobile_punch.js",
-    "Attendance Site": "public/js/attendance_site.js"
+    "Attendance Site": "public/js/attendance_site.js",
+    "Employee Passkey": "public/js/employee_passkey.js"
 }
 doctype_list_js = {
     "Mobile Punch": ["public/js/mobile_punch.js", "public/js/mobile_punch_list.js"],
-    "Biometric Activity Log": "public/js/biometric_activity_log_list.js"
+    "Biometric Activity Log": "public/js/biometric_activity_log_list.js",
+    "Employee Passkey": "public/js/employee_passkey_list.js"
 }
 
 # A log entry must never stop the employee or device it mentions from being deleted.
@@ -145,7 +147,6 @@ after_migrate = [
 # Override standard doctype classes
 
 override_doctype_class = {
-	"Shift Type": "biometric_integration.biometric_integration.overrides.CustomShiftType",
 	"Attendance": "biometric_integration.biometric_integration.custom_attendance.CustomAttendance"
 }
 
@@ -155,6 +156,7 @@ override_doctype_class = {
 
 doc_events = {
     "Employee": {
+        "before_insert": "biometric_integration.biometric_integration.shifts.default_shift_for_new_employee",
         "validate": "biometric_integration.biometric_integration.employee_sync.validate_employee_access_roles",
         "on_update": [
             "biometric_integration.biometric_integration.employee_sync.on_employee_update",
@@ -210,7 +212,8 @@ scheduler_events = {
     },
     "hourly": [
         "biometric_integration.biometric_integration.doctype.biometric_visitor_pass.biometric_visitor_pass.expire_old_visitor_passes",
-        "biometric_integration.biometric_integration.events.retry_pending_events"
+        "biometric_integration.biometric_integration.events.retry_pending_events",
+        "biometric_integration.biometric_integration.shifts.advance_last_sync"
     ],
     "daily": [
         "biometric_integration.biometric_integration.employee_sync.revoke_departed_employees",
@@ -219,7 +222,8 @@ scheduler_events = {
         "biometric_integration.biometric_integration.mobile.maintenance.purge_old_coordinates",
         "biometric_integration.biometric_integration.mobile.alerts.door_digest",
         "biometric_integration.biometric_integration.activity.purge_old",
-        "biometric_integration.biometric_integration.retention.purge_all"
+        "biometric_integration.biometric_integration.retention.purge_all",
+        "biometric_integration.biometric_integration.shifts.check_attendance_health"
     ]
 }
 # 	"all": [

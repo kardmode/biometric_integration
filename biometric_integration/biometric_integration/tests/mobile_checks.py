@@ -1775,6 +1775,280 @@ class TestLegacyReportsRemoved(MobileCase):
         self.assertIn("biometric_integration.patches.remove_legacy_reports", patches)
 
 
+class TestFlaggedPasskeys(MobileCase):
+    def passkey(self):
+        return frappe.get_all("Employee Passkey", filters={"employee": self.emp}, pluck="name")[0]
+
+    def test_the_flag_is_visible_in_the_list_and_filterable(self):
+        meta = frappe.get_meta("Employee Passkey").get_field("flagged")
+        self.assertEqual((meta.in_list_view, meta.in_standard_filter), (1, 1))
+        self.assertEqual(frappe.get_meta("Employee Passkey").get_field("device_label").label, "Device")
+
+    def test_a_cloned_passkey_shows_as_flagged_and_hr_can_clear_it_with_a_trace(self):
+        name = self.passkey()
+        frappe.db.set_single_value(config.SETTINGS, "enabled", 1)
+        frappe.db.set_value("Employee Passkey", name, "sign_count", 50)
+        punch.submit(self.assertion(sign_count=1), LAT, LNG, 9)
+        self.assertEqual(frappe.db.get_value("Employee Passkey", name, "flagged"), 1)
+        self.assertEqual(frappe.get_all("Employee Passkey", filters={"flagged": 1, "employee": self.emp}, pluck="name"), [name])
+        self.assertEqual(api.clear_passkey_flag(name), {"cleared": True})
+        self.assertEqual(frappe.db.get_value("Employee Passkey", name, "flagged"), 0)
+        self.assertEqual(api.clear_passkey_flag(name), {"cleared": False})  # nothing left to clear
+        entries = frappe.get_all("Biometric Activity Log", filters={"kind": "Admin", "reference_name": name, "title": ["like", "Flag cleared%"]}, pluck="title")
+        self.assertEqual(len(entries), 1)
+
+    def test_only_hr_may_clear_a_flag(self):
+        name = self.passkey()
+        frappe.db.set_value("Employee Passkey", name, "flagged", 1)
+        frappe.set_user("Guest")
+        try:
+            with self.assertRaises(frappe.PermissionError):
+                api.clear_passkey_flag(name)
+        finally:
+            frappe.set_user("Administrator")
+        self.assertEqual(frappe.db.get_value("Employee Passkey", name, "flagged"), 1)
+
+    def test_the_screens_are_registered(self):
+        from biometric_integration import hooks
+
+        self.assertEqual(hooks.doctype_js["Employee Passkey"], "public/js/employee_passkey.js")
+        self.assertEqual(hooks.doctype_list_js["Employee Passkey"], "public/js/employee_passkey_list.js")
+
+
+class TestAttendanceFromCheckins(BenchCase):
+    """
+    The checkin-to-attendance job with the app's changes, built from the dev-copy experiment. Everything is
+    rolled back; HRMS commits inside the job, so commit is replaced by a no-op while it runs.
+    """
+
+    SHIFT = "ZZ Auto Shift"
+
+    def setUp(self):
+        super().setUp()
+        import datetime as dt
+        from biometric_integration.biometric_integration.checkin_utils import record_checkin
+
+        self.dt = dt
+        self.record = record_checkin
+        self.addCleanup(frappe.db.rollback)
+        frappe.db.sql("update `tabShift Type` set enable_auto_attendance = 0")  # only ours counts
+        self.today = frappe.utils.getdate(frappe.utils.today())
+        self.d_full, self.d_single = self.today - dt.timedelta(days=6), self.today - dt.timedelta(days=5)
+        window = [self.today - dt.timedelta(days=n) for n in range(0, 14)]
+        self.person = None
+        for row in self.emps:
+            if not frappe.db.exists("Attendance", {"employee": row.name, "attendance_date": ["in", window], "docstatus": ["<", 2]}):
+                self.person = row.name
+                break
+        if not self.person:
+            self.skipTest("every employee has recent attendance on this site")
+        self.other = next(r.name for r in self.emps if r.name != self.person)
+        self.shift = self.make_shift(self.SHIFT, enable=1)
+        frappe.db.set_value("Employee", self.person, "default_shift", self.SHIFT)
+        frappe.db.set_value("Employee", self.other, "default_shift", None)
+        # HRMS reads an employee's default shift with cache=True, kept per connection; the checks share one
+        # connection, so an earlier check can leave a stale value (a job or a request gets a fresh one)
+        frappe.db.value_cache.clear()
+        if frappe.db.count("Shift Assignment", {"employee": self.other, "docstatus": 1}):
+            self.skipTest("the second employee has shift assignments on this site")
+
+    def make_shift(self, name, enable):
+        doc = frappe.get_doc(
+            {
+                "doctype": "Shift Type",
+                "start_time": "08:00:00",
+                "end_time": "17:00:00",
+                "enable_auto_attendance": enable,
+                "process_attendance_after": self.d_full - self.dt.timedelta(days=1) if enable else None,
+                "mark_auto_attendance_on_holidays": 1,
+                "determine_check_in_and_check_out": "Alternating entries as IN and OUT during the same shift",
+            }
+        )
+        setattr(doc, "__newname", name)
+        doc.insert(ignore_permissions=True)
+        return doc
+
+    def punch(self, day, clock, employee=None):
+        when = self.dt.datetime.combine(day, self.dt.datetime.strptime(clock, "%H:%M:%S").time())
+        res = self.record(None, when, device_id="ZZ Test Terminal", cooldown_minutes=0, employee={"name": employee or self.person}, source="Biometric Device")
+        self.assertEqual(res["status"], "created", res)
+        return res["name"]
+
+    def run_job(self):
+        from biometric_integration.biometric_integration import shifts
+
+        frappe.db.set_value("Shift Type", self.SHIFT, "last_sync_of_checkin", shifts.start_of_today())
+        frappe.clear_document_cache("Shift Type", self.SHIFT)
+        job = frappe.get_doc("Shift Type", self.SHIFT)
+        with mock.patch.object(frappe.db, "commit"):
+            job.process_auto_attendance()
+
+    def attendance(self, day, employee=None):
+        rows = frappe.get_all(
+            "Attendance",
+            filters={"employee": employee or self.person, "attendance_date": day, "docstatus": ["<", 2]},
+            fields=["name", "status", "docstatus", "in_time", "out_time", "working_hours", "custom_review_status", "custom_review_reason", "custom_arrival_time", "custom_departure_time"],
+        )
+        return rows[0] if rows else None
+
+    # ---- the repair ----
+    def test_the_replacements_reach_the_shift_job(self):
+        import hrms.hr.doctype.shift_type.shift_type as st
+
+        from biometric_integration.biometric_integration import overrides
+
+        self.assertIs(st.mark_attendance_and_link_log, overrides.custom_mark_attendance_and_link_log)
+        self.assertIs(st.mark_attendance, overrides.custom_mark_attendance)
+        self.assertEqual(overrides.patches_active(), (True, []))
+
+    def test_a_full_day_becomes_a_draft_with_the_real_times(self):
+        first, last = self.punch(self.d_full, "08:05:00"), self.punch(self.d_full, "17:30:00")
+        for name in (first, last):
+            self.assertEqual(frappe.db.get_value("Employee Checkin", name, "shift"), self.SHIFT)
+        self.run_job()
+        att = self.attendance(self.d_full)
+        self.assertIsNotNone(att, "no attendance was built")
+        self.assertEqual((att.docstatus, att.status, att.custom_review_status), (0, "Present", "Normal"))
+        self.assertEqual((att.custom_arrival_time, att.custom_departure_time), (self.dt.timedelta(hours=8, minutes=5), self.dt.timedelta(hours=17, minutes=30)))
+        self.assertEqual((att.in_time.strftime("%H:%M"), att.out_time.strftime("%H:%M")), ("08:05", "17:30"))
+        self.assertAlmostEqual(att.working_hours, 9.42, delta=0.05)
+        for name in (first, last):
+            self.assertEqual(frappe.db.get_value("Employee Checkin", name, "attendance"), att.name)
+
+    def test_a_day_with_only_an_arrival_is_flagged_for_review(self):
+        self.punch(self.d_single, "08:00:00")
+        self.run_job()
+        att = self.attendance(self.d_single)
+        self.assertEqual((att.docstatus, att.status, att.custom_review_status), (0, "Present", "Must Check"))
+        self.assertIn("Missing checkout", att.custom_review_reason)
+        self.assertEqual(att.custom_arrival_time, self.dt.timedelta(hours=8))  # the punch, not the clock
+        self.assertEqual(att.custom_departure_time, self.dt.timedelta(hours=17))
+
+    def test_todays_unfinished_day_is_left_alone(self):
+        from biometric_integration.biometric_integration import shifts
+
+        name = self.punch(self.today, "00:02:00")
+        self.run_job()
+        self.assertIsNone(self.attendance(self.today))
+        self.assertFalse(frappe.db.get_value("Employee Checkin", name, "attendance"))
+        self.assertEqual(shifts.start_of_today().date(), self.today)
+
+    def test_a_working_day_with_no_punches_becomes_a_draft_absence_for_review(self):
+        from erpnext.setup.doctype.employee.employee import get_holiday_list_for_employee
+        from erpnext.setup.doctype.holiday_list.holiday_list import is_holiday
+
+        holiday_list = get_holiday_list_for_employee(self.person, False)
+        day = next(
+            (self.today - self.dt.timedelta(days=n) for n in range(1, 5) if not (holiday_list and is_holiday(holiday_list, self.today - self.dt.timedelta(days=n)))),
+            None,
+        )
+        if day is None or day <= self.d_single:
+            self.skipTest("no working day without punches in the window")
+        self.punch(self.d_full, "08:05:00"), self.punch(self.d_full, "17:30:00")
+        self.run_job()
+        att = self.attendance(day)
+        self.assertIsNotNone(att, "no absence was marked")
+        self.assertEqual((att.docstatus, att.status, att.custom_review_status), (0, "Absent", "Must Check"))
+        self.assertEqual(att.custom_review_reason, "No checkins recorded")
+
+    def test_punches_without_a_shift_are_skipped_without_stopping_the_job(self):
+        from biometric_integration.biometric_integration import shifts
+
+        stray = self.punch(self.d_full, "09:00:00", employee=self.other)
+        self.assertFalse(frappe.db.get_value("Employee Checkin", stray, "shift"))
+        self.punch(self.d_full, "08:05:00"), self.punch(self.d_full, "17:30:00")
+        had = self.attendance(self.d_full, self.other)  # a real record may already exist on a copy of live data
+        self.run_job()  # must not raise
+        self.assertIsNotNone(self.attendance(self.d_full))  # the employee with a shift was still done
+        self.assertEqual(self.attendance(self.d_full, self.other), had)  # the one without a shift was not touched
+        self.assertFalse(frappe.db.get_value("Employee Checkin", stray, "attendance"))
+        found = shifts.check_attendance_health()
+        self.assertGreaterEqual(found["no_shift_checkins"], 1)
+        self.assertIn(self.other, found["employees"])
+        titles = [shifts.T_NO_SHIFT_CHECKINS, shifts.T_NO_SHIFT_EMPLOYEES]
+        shifts.check_attendance_health()  # a second day does not pile up a second entry
+        for title in titles:
+            self.assertEqual(frappe.db.count("Biometric Activity Log", {"title": title, "resolved": 0}), 1)
+        frappe.db.set_value("Employee", self.other, "default_shift", self.SHIFT)
+        self.assertNotIn(self.other, [p.name for p in shifts.employees_without_shift()])
+
+    # ---- the nightly step and the shift rules ----
+    def test_last_sync_moves_to_the_start_of_today_only_when_switched_on(self):
+        from biometric_integration.biometric_integration import shifts
+
+        plain = self.make_shift("ZZ Plain Shift", enable=0)
+        self.assertEqual(shifts.advance_last_sync(), [])  # off by default
+        frappe.db.set_single_value(shifts.SETTINGS, "advance_last_sync", 1)
+        self.assertEqual(shifts.advance_last_sync(), [self.SHIFT])
+        self.assertEqual(frappe.utils.get_datetime(frappe.db.get_value("Shift Type", self.SHIFT, "last_sync_of_checkin")), shifts.start_of_today())
+        self.assertIsNone(frappe.db.get_value("Shift Type", plain.name, "last_sync_of_checkin"))  # not an auto shift
+        self.assertEqual(shifts.advance_last_sync(), [])  # nothing more to do
+        ahead = shifts.start_of_today() + self.dt.timedelta(days=3)
+        frappe.db.set_value("Shift Type", self.SHIFT, "last_sync_of_checkin", ahead)
+        self.assertEqual(shifts.advance_last_sync(), [])  # never moved backwards
+        self.assertEqual(frappe.utils.get_datetime(frappe.db.get_value("Shift Type", self.SHIFT, "last_sync_of_checkin")), ahead)
+        self.assertTrue(frappe.db.exists("Biometric Activity Log", {"kind": "Admin", "title": ["like", f"Last Sync of Checkin moved%{self.SHIFT}"]}))
+
+    def test_a_new_employee_gets_the_only_auto_attendance_shift(self):
+        from biometric_integration.biometric_integration import shifts
+
+        fresh = frappe._dict(default_shift=None)
+        shifts.default_shift_for_new_employee(fresh)
+        self.assertEqual(fresh.default_shift, self.SHIFT)
+        kept = frappe._dict(default_shift="Elsewhere")
+        shifts.default_shift_for_new_employee(kept)
+        self.assertEqual(kept.default_shift, "Elsewhere")
+        frappe.db.set_single_value(shifts.SETTINGS, "default_shift_for_new_employees", 0)
+        off = frappe._dict(default_shift=None)
+        shifts.default_shift_for_new_employee(off)
+        self.assertIsNone(off.default_shift)
+        frappe.db.set_single_value(shifts.SETTINGS, "default_shift_for_new_employees", 1)
+        self.make_shift("ZZ Second Auto Shift", enable=1)  # two candidates: no guessing
+        two = frappe._dict(default_shift=None)
+        shifts.default_shift_for_new_employee(two)
+        self.assertIsNone(two.default_shift)
+
+    def test_the_daily_check_notices_patches_that_are_not_active_and_closes_the_problem_when_fixed(self):
+        import hrms.hr.doctype.shift_type.shift_type as st
+
+        from biometric_integration.biometric_integration import shifts
+
+        original = st.mark_attendance
+        with mock.patch.object(st, "mark_attendance", original.__class__(original.__code__, original.__globals__) if False else (lambda *a, **k: None)):
+            found = shifts.check_attendance_health()
+        self.assertIn("patches", found)
+        self.assertEqual(frappe.db.count("Biometric Activity Log", {"title": shifts.T_PATCHES, "resolved": 0}), 1)
+        shifts.check_attendance_health()  # patches are back: the problem closes
+        self.assertEqual(frappe.db.count("Biometric Activity Log", {"title": shifts.T_PATCHES, "resolved": 0}), 0)
+        self.assertEqual(frappe.db.count("Biometric Activity Log", {"title": shifts.T_PATCHES, "resolved": 1}), 1)
+
+    def test_old_punches_that_never_became_attendance_are_reported(self):
+        from biometric_integration.biometric_integration import shifts
+
+        before = shifts.checkin_gaps()[1]
+        self.punch(self.d_full, "08:05:00")
+        self.assertEqual(shifts.checkin_gaps()[1], before + 1)
+        self.run_job()
+        self.assertEqual(shifts.checkin_gaps()[1], before)
+
+    def test_nothing_is_reported_when_auto_attendance_is_off(self):
+        from biometric_integration.biometric_integration import shifts
+
+        shifts.check_attendance_health()
+        frappe.db.sql("update `tabShift Type` set enable_auto_attendance = 0")
+        self.assertEqual(shifts.check_attendance_health(), {})
+        for title in shifts.HEALTH_TITLES:
+            self.assertEqual(frappe.db.count("Biometric Activity Log", {"title": title, "resolved": 0}), 0)
+
+    def test_the_hooks_are_registered(self):
+        from biometric_integration import hooks
+
+        self.assertIn("biometric_integration.biometric_integration.shifts.advance_last_sync", hooks.scheduler_events["hourly"])
+        self.assertIn("biometric_integration.biometric_integration.shifts.check_attendance_health", hooks.scheduler_events["daily"])
+        self.assertEqual(hooks.doc_events["Employee"]["before_insert"], "biometric_integration.biometric_integration.shifts.default_shift_for_new_employee")
+        self.assertNotIn("Shift Type", hooks.override_doctype_class)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("site")
@@ -1788,7 +2062,7 @@ def main():
     frappe.db.commit = _refuse_commit
     try:
         suite = unittest.TestSuite()
-        for case in (TestEnrolment, TestPunch, TestMaintenanceAndEndpoints, TestDoor, TestReportAndForms, TestAlerts, TestExtras, TestLanguages, TestTimezones, TestDesktop, TestEnrolmentLinkAndAlert, TestDeviceLimit, TestActivityLog, TestPunchSource, TestRetention, TestLegacyReportsRemoved):
+        for case in (TestEnrolment, TestPunch, TestMaintenanceAndEndpoints, TestDoor, TestReportAndForms, TestAlerts, TestExtras, TestLanguages, TestTimezones, TestDesktop, TestEnrolmentLinkAndAlert, TestDeviceLimit, TestActivityLog, TestPunchSource, TestRetention, TestLegacyReportsRemoved, TestFlaggedPasskeys, TestAttendanceFromCheckins):
             for t in unittest.defaultTestLoader.loadTestsFromTestCase(case):
                 if not args.pattern or args.pattern.lower() in t.id().lower():
                     suite.addTest(t)

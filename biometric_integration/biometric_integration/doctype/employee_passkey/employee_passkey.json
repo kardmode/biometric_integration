@@ -46,7 +46,7 @@
   {
    "fieldname": "device_label",
    "fieldtype": "Data",
-   "label": "Phone",
+   "label": "Device",
    "in_list_view": 1
   },
   {
@@ -144,9 +144,11 @@
   {
    "fieldname": "flagged",
    "fieldtype": "Check",
-   "label": "Flagged (sign count regressed)",
+   "label": "Flagged (possibly copied)",
    "read_only": 1,
-   "description": "Set when the phone's counter went backwards, which can mean a cloned credential."
+   "description": "Set when this device's counter went backwards, which can mean its passkey was copied to another device. Disable it and enrol the device again, or clear the flag once you are sure.",
+   "in_list_view": 1,
+   "in_standard_filter": 1
   }
  ],
  "index_web_pages_for_search": 0,

@@ -217,6 +217,12 @@ def revoke_all_phones(employee):
 
 
 @frappe.whitelist(methods=["POST"])
+def clear_passkey_flag(name):
+    frappe.only_for(review.REVIEW_ROLES)
+    return {"cleared": maintenance.clear_flag(name)}
+
+
+@frappe.whitelist(methods=["POST"])
 def review_punches(names, action, note=None):
     return review.review(frappe.parse_json(names), action, note)
 

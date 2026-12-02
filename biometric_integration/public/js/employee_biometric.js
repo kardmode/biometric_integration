@@ -172,3 +172,23 @@ frappe.ui.form.on('Employee', {
         }, __('Biometric Access'));
     }
 });
+
+// A flagged device passkey is shown on the Employee as well, so it is seen without opening the passkey list.
+frappe.ui.form.on('Employee', {
+    refresh(frm) {
+        const isHR = (frappe.user_roles || []).some(r => ['HR Manager', 'System Manager'].includes(r));
+        if (frm.is_new() || !isHR) return;
+        frappe.db.count('Employee Passkey', { filters: { employee: frm.doc.name, flagged: 1, enabled: 1 } }).then(count => {
+            if (!count) return;
+            frm.dashboard.set_headline_alert(
+                '<b>' + __('Device flagged') + '</b> ' + __('{0} device passkey(s) of this employee may have been copied.', [count]) +
+                ' <a href="#" class="flagged-passkeys">' + __('Review') + '</a>',
+                'red'
+            );
+            frm.dashboard.wrapper.find('.flagged-passkeys').on('click', e => {
+                e.preventDefault();
+                frappe.set_route('List', 'Employee Passkey', { employee: frm.doc.name, flagged: 1 });
+            });
+        });
+    }
+});

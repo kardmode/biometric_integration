@@ -12,7 +12,10 @@
   "door_log_days",
   "mobile_punch_days",
   "disabled_passkey_days",
-  "enrolment_link_days"
+  "enrolment_link_days",
+  "section_attendance",
+  "advance_last_sync",
+  "default_shift_for_new_employees"
  ],
  "fields": [
   {
@@ -68,6 +71,25 @@
    "label": "Delete Used or Expired Enrolment Links After (days)",
    "default": "0",
    "description": "0 keeps them. These rows hold only a hash of the link and have no further use once used or expired."
+  },
+  {
+   "fieldname": "section_attendance",
+   "fieldtype": "Section Break",
+   "label": "Attendance from Checkins"
+  },
+  {
+   "fieldname": "advance_last_sync",
+   "fieldtype": "Check",
+   "label": "Move Last Sync of Checkin to the Start of Each Day",
+   "default": "0",
+   "description": "HRMS only builds attendance from punches that are older than a Shift Type's Last Sync of Checkin, and nothing in HRMS ever sets it. With this on, a job moves it to the start of today for every Shift Type that has Enable Auto Attendance on, so each finished day is processed once, with all its punches. Off by default."
+  },
+  {
+   "fieldname": "default_shift_for_new_employees",
+   "fieldtype": "Check",
+   "label": "Give New Employees the Auto Attendance Shift",
+   "default": "1",
+   "description": "When exactly one Shift Type has Enable Auto Attendance on, a new employee without a Default Shift gets it. Without a shift an employee's punches are never turned into attendance."
   }
  ],
  "index_web_pages_for_search": 0,

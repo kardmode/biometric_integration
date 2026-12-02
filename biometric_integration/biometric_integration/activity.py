@@ -50,6 +50,7 @@ def record(
     reference_doctype=None,
     reference_name=None,
     user=None,
+    notify=False,
 ):
     """
     Write one entry and return its name, or None if it could not be written. Never raises.
@@ -89,8 +90,10 @@ def record(
             doc.employee = doc.device = doc.reference_name = doc.reference_doctype = None
             doc.message = f"(some links were dropped: the record no longer exists)\n{doc.message or ''}"
             doc.insert(ignore_permissions=True)
-        if kind == "Problem" and area == "Sync":
-            _tell_hr_about_sync_problem(doc)
+        if notify:
+            _tell_hr(doc)
+        elif kind == "Problem" and area == "Sync":
+            _tell_hr(doc, honour_setting=True)
         return doc.name
     except Exception:
         _last_resort(title, message)
@@ -100,6 +103,31 @@ def record(
 def problem(area, title, error=None, **kwargs):
     """Something failed unexpectedly. ``error`` defaults to the current traceback."""
     return record(area, "Problem", title, message=error if error else frappe.get_traceback(), **kwargs)
+
+
+def problem_once(area, title, error=None, notify=False, **kwargs):
+    """
+    A problem a daily check keeps finding: one open entry per title, updated each day, not a new one each time.
+    HR is told only when it first appears.
+    """
+    try:
+        existing = frappe.db.get_value(LOG, {"kind": "Problem", "area": area, "title": title, "resolved": 0}, "name")
+        if existing:
+            frappe.db.set_value(LOG, existing, {"message": str(error or "")[:MAX_MESSAGE_CHARS], "occurred_on": now_datetime()}, update_modified=False)
+            return existing
+    except Exception:
+        pass
+    return problem(area, title, error=error, notify=notify, **kwargs)
+
+
+def resolve_problem(area, title):
+    """The condition that raised a problem_once entry is gone: close it. Returns how many were closed."""
+    names = frappe.get_all(LOG, filters={"kind": "Problem", "area": area, "title": title, "resolved": 0}, pluck="name")
+    for name in names:
+        frappe.db.set_value(
+            LOG, name, {"resolved": 1, "resolved_by": "Administrator", "resolved_on": now_datetime()}, update_modified=False
+        )
+    return len(names)
 
 
 def security(area, title, message=None, severity="Warning", **kwargs):
@@ -121,15 +149,16 @@ def _last_resort(title, message):
         pass
 
 
-def _tell_hr_about_sync_problem(doc):
-    """A change that did not reach a terminal may leave someone with access they should not have."""
+def _tell_hr(doc, honour_setting=False):
+    """Bell notification to every enabled HR Manager. Sync problems follow their setting; others ask for it."""
     try:
-        if not get_setting("notify_hr_on_sync_problem", 1):
+        if honour_setting and not get_setting("notify_hr_on_sync_problem", 1):
             return
         from biometric_integration.biometric_integration.mobile import alerts
 
+        label = "Sync problem" if doc.area == "Sync" else "Problem"
         for user in alerts.hr_recipients():
-            alerts._log(user, f"Sync problem: {doc.title}", doc, document_type=LOG)
+            alerts._log(user, f"{label}: {doc.title}", doc, document_type=LOG)
     except Exception:
         pass
 

@@ -9,60 +9,7 @@ from frappe.utils import get_datetime, get_time, getdate
 
 import hrms.hr.doctype.attendance.attendance as att
 import hrms.hr.doctype.employee_checkin.employee_checkin as ec
-from hrms.hr.doctype.shift_type.shift_type import ShiftType
-
-
-class CustomShiftType(ShiftType):
-	"""
-	Customized ShiftType:
-	1. get_assigned_employees: If no explicit Shift Assignments exist, automatically
-	   includes all active employees.
-	2. get_employee_checkins: Picks up all unassigned checkin logs for the date range
-	   even if 'shift' was not pre-set on the checkin record.
-	"""
-
-	def get_assigned_employees(self, from_date=None, consider_default_shift=True):
-		assigned = super().get_assigned_employees(from_date, consider_default_shift)
-		if not assigned:
-			# Fallback: Process all active employees automatically
-			return frappe.get_all("Employee", filters={"status": "Active"}, pluck="name")
-		return assigned
-
-	def get_employee_checkins(self) -> list[dict]:
-		# Fetch checkins matching this shift OR unassigned checkins
-		EmployeeCheckin = frappe.qb.DocType("Employee Checkin")
-		query = (
-			frappe.qb.from_(EmployeeCheckin)
-			.select(
-				EmployeeCheckin.name,
-				EmployeeCheckin.employee,
-				EmployeeCheckin.log_type,
-				EmployeeCheckin.time,
-				EmployeeCheckin.shift,
-				EmployeeCheckin.shift_start,
-				EmployeeCheckin.shift_end,
-				EmployeeCheckin.shift_actual_start,
-				EmployeeCheckin.shift_actual_end,
-				EmployeeCheckin.device_id,
-			)
-			.where(
-				(EmployeeCheckin.skip_auto_attendance == 0)
-				& ((EmployeeCheckin.attendance.isnull()) | (EmployeeCheckin.attendance == ""))
-				& (EmployeeCheckin.time >= self.process_attendance_after)
-				& (
-					(EmployeeCheckin.shift == self.name)
-					| (EmployeeCheckin.shift.isnull())
-					| (EmployeeCheckin.shift == "")
-				)
-			)
-			.orderby(EmployeeCheckin.employee)
-			.orderby(EmployeeCheckin.time)
-		)
-
-		if self.last_sync_of_checkin:
-			query = query.where(EmployeeCheckin.time < self.last_sync_of_checkin)
-
-		return query.run(as_dict=True)
+import hrms.hr.doctype.shift_type.shift_type as st
 
 
 def custom_handle_attendance_exception(log_names: list, error_message: str):
@@ -126,6 +73,13 @@ def custom_mark_attendance_and_link_log(
 					"out_time": out_time,
 				}
 			)
+
+			# The arrival and departure fields must come from the punches. (A new Attendance is created with
+			# every Time field set to the current clock time, which made both equal and the day "0 hours".)
+			if in_time:
+				attendance.custom_arrival_time = get_time(in_time).strftime("%H:%M:%S")
+			if out_time:
+				attendance.custom_departure_time = get_time(out_time).strftime("%H:%M:%S")
 
 			# Lenient missing punch tagging
 			if not out_time and in_time:
@@ -209,10 +163,32 @@ def custom_mark_attendance(
 		return None
 
 
+# (module, attribute, our replacement). The Shift Type job imported mark_attendance_and_link_log and
+# mark_attendance into its own module before this app loaded, so replacing them only in the checkin and
+# attendance modules left the hourly job calling HRMS's originals: submitted attendance, no review flags,
+# and punches marked as skipped on a failure. Every place that holds a copy has to be patched.
+PATCH_TARGETS = (
+	(ec, "mark_attendance_and_link_log", "custom_mark_attendance_and_link_log"),
+	(ec, "handle_attendance_exception", "custom_handle_attendance_exception"),
+	(att, "mark_attendance", "custom_mark_attendance"),
+	(st, "mark_attendance_and_link_log", "custom_mark_attendance_and_link_log"),
+	(st, "mark_attendance", "custom_mark_attendance"),
+)
+
+
 def apply_hrms_patches():
 	"""
-	Apply safe in-memory monkey-patches to HRMS functions.
+	Apply the in-memory replacements of HRMS functions (see PATCH_TARGETS).
 	"""
-	ec.handle_attendance_exception = custom_handle_attendance_exception
-	ec.mark_attendance_and_link_log = custom_mark_attendance_and_link_log
-	att.mark_attendance = custom_mark_attendance
+	for module, name, ours in PATCH_TARGETS:
+		setattr(module, name, globals()[ours])
+
+
+def patches_active():
+	"""(True, []) when every target is ours, otherwise (False, [what is still HRMS's own])."""
+	missing = [
+		f"{module.__name__}.{name}"
+		for module, name, ours in PATCH_TARGETS
+		if getattr(module, name, None) is not globals()[ours]
+	]
+	return (not missing), missing

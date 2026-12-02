@@ -44,6 +44,23 @@ def revoke_all(employee):
     return count
 
 
+def clear_flag(name):
+    """HR has looked at a flagged passkey and is satisfied. Returns True if a flag was cleared."""
+    row = frappe.db.get_value("Employee Passkey", name, ["employee", "device_label", "flagged"], as_dict=True)
+    if not row or not row.flagged:
+        return False
+    frappe.db.set_value("Employee Passkey", name, "flagged", 0, update_modified=False)
+    activity.admin(
+        "Phone Punching",
+        f"Flag cleared on device passkey: {row.device_label}",
+        message="The counter regression was reviewed and accepted.",
+        employee=row.employee,
+        reference_doctype="Employee Passkey",
+        reference_name=name,
+    )
+    return True
+
+
 def revoke_inactive_passkeys():
     """Daily safety net for status changes that bypassed the doc event (imports, SQL)."""
     frappe.db.sql(
